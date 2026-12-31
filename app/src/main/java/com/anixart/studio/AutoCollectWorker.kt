@@ -43,8 +43,12 @@ class AutoCollectWorker(context: Context, params: WorkerParameters) : Worker(con
                     .build()
                 NotificationManagerCompat.from(applicationContext).notify(1001, notification)
             }
+            if (result.optString("status") != "disabled") {
+                AutoCollectScheduler.scheduleNext(applicationContext)
+            }
         } catch (_: SecurityException) {
         } catch (_: Exception) {
+            AutoCollectScheduler.scheduleNext(applicationContext)
         }
         return Result.success()
     }
