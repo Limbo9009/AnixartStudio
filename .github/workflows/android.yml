@@ -73,6 +73,7 @@ jobs:
           PYTHONPATH=app/src/main/python python - <<'PY'
           from unittest.mock import patch
           from google import genai, types
+          from google.genai import errors
           class FakeResponse:
               status_code = 200
               text = ''
@@ -86,6 +87,7 @@ jobs:
               body = post.call_args.kwargs['json']
               assert body['generationConfig']['temperature'] == 0.3
               assert body['systemInstruction'] == 'Russian only'
+          assert issubclass(errors.ClientError, errors.APIError)
           print('Gemini REST shim smoke test passed')
           PY
       - name: Smoke-test all embedded application modules
