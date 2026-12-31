@@ -412,3 +412,59 @@ def test_connections(gemini_key, anixart_login, anixart_password, langsearch_key
         results["langsearch"] = type(exc).__name__ + ": " + str(exc)[:180]
     results["status"] = "ok" if all(results.get(key) == "ok" for key in ("anixart", "gemini", "langsearch")) else "incomplete"
     return json.dumps(results, ensure_ascii=False)
+
+
+# Test comments use isolated files and never enter the normal drafts/history or daily counters.
+TEST_DRAFTS_FILE = os.path.join(APP_DIR, "test_drafts.json")
+TEST_HISTORY_FILE = os.path.join(APP_DIR, "test_history.json")
+
+
+def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearch_key):
+    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+    import bot
+    import collector
+    # Reuse the production release selection and Gemini/LangSearch generation pipeline,
+    # but redirect collector persistence to test-only files.
+    old_drafts, old_history = collector.DRAFTS_FILE, collector.HISTORY_FILE
+    try:
+        collector.DRAFTS_FILE = TEST_DRAFTS_FILE
+        collector.HISTORY_FILE = TEST_HISTORY_FILE
+        before = collector.load_json(TEST_DRAFTS_FILE)
+        before_ids = {str(item.get("id")) for item in before if isinstance(item, dict)}
+        added = collector.collect_releases(bot.anixart, max_new=1)
+        drafts = collector.load_json(TEST_DRAFTS_FILE)
+        created = next((item for item in reversed(drafts)
+                        if isinstance(item, dict) and str(item.get("id")) not in before_ids
+                        and str(item.get("comment") or "").strip()), None)
+        if not created:
+            return json.dumps({"status": "error", "message": "Не удалось подобрать новый релиз для теста. Возможно, все найденные релизы уже обработаны."}, ensure_ascii=False)
+        import uuid
+        test_id = uuid.uuid4().hex
+        created["test_id"] = test_id
+        created["test_status"] = "generated"
+        collector.save_json(TEST_DRAFTS_FILE, drafts)
+        return json.dumps({"status": "ok", "test_id": test_id, "title": created.get("title", "Без названия"),
+                           "comment": created.get("comment", ""), "release_id": created.get("id"),
+                           "added": int(added or 0)}, ensure_ascii=False)
+    finally:
+        collector.DRAFTS_FILE, collector.HISTORY_FILE = old_drafts, old_history
+
+
+def publish_test_comment(test_id):
+    import bot
+    import collector
+    drafts = collector.load_json(TEST_DRAFTS_FILE)
+    item = next((entry for entry in drafts if isinstance(entry, dict) and entry.get("test_id") == str(test_id)), None)
+    if not item:
+        raise ValueError("Тестовый комментарий не найден")
+    if item.get("test_status") == "published":
+        raise ValueError("Тестовый комментарий уже опубликован")
+    if not getattr(bot, "anixart", None):
+        raise RuntimeError("Сессия Anixart не инициализирована; откройте тестовый раздел и подключите аккаунт заново")
+    response = bot.anixart.send_comment(message=str(item.get("comment") or ""), release_id=int(item.get("id") or 0))
+    if not isinstance(response, dict) or response.get("code") != 0:
+        raise RuntimeError("Anixart не подтвердил публикацию: " + str(response)[:300])
+    item["test_status"] = "published"
+    item["published_at"] = datetime.now().astimezone().isoformat()
+    collector.save_json(TEST_DRAFTS_FILE, drafts)
+    return json.dumps({"status": "published", "test_id": str(test_id), "title": item.get("title", "")}, ensure_ascii=False)
