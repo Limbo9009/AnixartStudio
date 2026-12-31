@@ -344,7 +344,7 @@ def test_connections(gemini_key, anixart_login, anixart_password, langsearch_key
             "https://api.langsearch.com/v1/web-search",
             headers={"Authorization": "Bearer " + str(langsearch_key), "Content-Type": "application/json"},
             json={"query": "anime official news", "count": 1, "contents": {"text": False}, "freshness": "noLimit"},
-            timeout=25,
+            timeout=12,
         )
         if response.status_code >= 400:
             raise RuntimeError("HTTP " + str(response.status_code) + ": " + response.text[:160])
