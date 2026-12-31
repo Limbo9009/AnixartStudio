@@ -207,3 +207,14 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
                 published = True
             break
     return {"status": "ok", "added": added, "published": published, "count_today": count_today + added, "dashboard": dashboard()}
+
+
+def export_backup_json():
+    """Export drafts, processing history and preferences; never export API secrets."""
+    return json.dumps({
+        "format": "anixart-studio-backup-v1",
+        "created_at": datetime.now().astimezone().isoformat(),
+        "config": get_config(),
+        "drafts": _read(DRAFTS_FILE, []),
+        "history": _read(HISTORY_FILE, []),
+    }, ensure_ascii=False, indent=2)
