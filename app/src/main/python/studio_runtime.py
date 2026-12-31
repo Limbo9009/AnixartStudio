@@ -539,7 +539,14 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
                         if isinstance(item, dict) and str(item.get("id")) not in before_ids
                         and str(item.get("comment") or "").strip()), None)
         if not created:
-            return json.dumps({"status": "error", "message": "Не удалось подобрать новый релиз для теста. Возможно, все найденные релизы уже обработаны."}, ensure_ascii=False)
+            return json.dumps({
+                "status": "error",
+                "message": (
+                    "Anixart не вернул новый подходящий релиз для теста. "
+                    "Это не означает, что все тайтлы уже обработаны: попробуй ещё раз позже "
+                    "или проверь доступность разделов «Интересное» и «Обсуждаемое»."
+                ),
+            }, ensure_ascii=False)
         import uuid
         test_id = uuid.uuid4().hex
         created["test_id"] = test_id
