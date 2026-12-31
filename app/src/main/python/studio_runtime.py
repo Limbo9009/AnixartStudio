@@ -70,7 +70,7 @@ def update_config(changes):
     limit = int(config["daily_limit"])
     interval = int(config["minimum_interval_minutes"])
     if not 1 <= target <= 999 or not 1 <= limit <= 999 or target > limit:
-        raise ValueError("Daily target and limit must be between 1 and 999; target cannot exceed limit")
+        raise ValueError("Daily minimum and maximum must be between 1 and 999; minimum cannot exceed maximum")
     if not 1 <= interval <= 1440:
         raise ValueError("Minimum interval must be between 1 and 1440 minutes")
     for key in ("schedule_start", "schedule_end"):
@@ -176,15 +176,28 @@ def update_config_json(raw):
 
 SCHEDULE_STATE_FILE = os.path.join(APP_DIR, "schedule_state.json")
 
+def _schedule_identity(config, now):
+    return {
+        "date": now.date().isoformat(),
+        "start": config["schedule_start"],
+        "end": config["schedule_end"],
+        "minimum_target": int(config["daily_target"]),
+        "maximum_target": int(config["daily_limit"]),
+        "gap_min": 3,
+        "gap_max": 5,
+    }
+
+
 def _build_schedule_state(config, now):
-    """Create persisted slots with independently randomized 3–5 minute gaps."""
+    """Choose one daily target in the configured range and randomize each 3–5 min gap."""
     import random
+    identity = _schedule_identity(config, now)
     start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
     end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
     start = start_dt.hour * 60 + start_dt.minute
     end = end_dt.hour * 60 + end_dt.minute
     duration = end - start if start <= end else 1440 - start + end
-    target = min(int(config["daily_target"]), int(config["daily_limit"]))
+    target = random.randint(identity["minimum_target"], identity["maximum_target"])
     count = min(target, duration // 3 + 1)
     if count <= 0:
         slots = []
@@ -196,48 +209,44 @@ def _build_schedule_state(config, now):
         slots = [first]
         for gap in gaps:
             slots.append(slots[-1] + gap)
-    return {
-        "date": now.date().isoformat(),
-        "start": config["schedule_start"],
-        "end": config["schedule_end"],
-        "target": target,
-        "gap_min": 3,
-        "gap_max": 5,
+    state = dict(identity)
+    state.update({
+        "target": count,
         "slots": slots,
         "attempted": [],
         "last_attempt": None,
-    }
+    })
+    return state
+
+
+def _get_schedule_state(config, now):
+    identity = _schedule_identity(config, now)
+    state = _read(SCHEDULE_STATE_FILE, {})
+    if not isinstance(state, dict) or any(state.get(key) != value for key, value in identity.items()):
+        state = _build_schedule_state(config, now)
+        _write(SCHEDULE_STATE_FILE, state)
+    return state
 
 
 def get_schedule_plan_json():
-    """Return today's persisted plan with randomized 3–5 minute gaps."""
+    """Return today's persisted plan and its randomly selected daily target."""
     from datetime import date, datetime
     config = get_config()
     now = datetime.now().astimezone()
-    target = min(int(config["daily_target"]), int(config["daily_limit"]))
-    expected = {
-        "date": now.date().isoformat(),
-        "start": config["schedule_start"],
-        "end": config["schedule_end"],
-        "target": target,
-        "gap_min": 3,
-        "gap_max": 5,
-    }
-    state = _read(SCHEDULE_STATE_FILE, {})
-    if not isinstance(state, dict) or any(state.get(key) != value for key, value in expected.items()):
-        state = _build_schedule_state(config, now)
-        _write(SCHEDULE_STATE_FILE, state)
+    state = _get_schedule_state(config, now)
     attempted = set(state.get("attempted", []))
     items = []
+    start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
+    start_minute = start_dt.hour * 60 + start_dt.minute
+    end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
+    end_minute = end_dt.hour * 60 + end_dt.minute
+    current = now.hour * 60 + now.minute
     for offset in state.get("slots", []):
-        minute = (datetime.strptime(config["schedule_start"], "%H:%M").hour * 60
-                  + datetime.strptime(config["schedule_start"], "%H:%M").minute
-                  + int(offset)) % 1440
-        current = now.hour * 60 + now.minute
-        start_minute = datetime.strptime(config["schedule_start"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_start"], "%H:%M").minute
-        end_minute = datetime.strptime(config["schedule_end"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_end"], "%H:%M").minute
-        due = (current >= minute if start_minute <= end_minute else
-               (current >= minute if minute >= start_minute else current <= end_minute))
+        minute = (start_minute + int(offset)) % 1440
+        if start_minute <= end_minute:
+            due = current >= minute
+        else:
+            due = current >= minute if minute >= start_minute else current <= end_minute
         items.append({
             "time": "{:02d}:{:02d}".format(minute // 60, minute % 60),
             "offset": int(offset),
@@ -250,7 +259,9 @@ def get_schedule_plan_json():
         "date": today,
         "start": config["schedule_start"],
         "end": config["schedule_end"],
-        "target": target,
+        "minimum_target": int(config["daily_target"]),
+        "maximum_target": int(config["daily_limit"]),
+        "target": int(state.get("target", len(items))),
         "daily_limit": int(config["daily_limit"]),
         "slots": items,
         "planned_count": len(items),
@@ -278,19 +289,7 @@ def _scheduled_slot(config, now):
             relative = 1440 - start + current
         else:
             return None, None, "outside_schedule"
-    target = min(int(config["daily_target"]), int(config["daily_limit"]))
-    state = _read(SCHEDULE_STATE_FILE, {})
-    expected = {
-        "date": now.date().isoformat(),
-        "start": config["schedule_start"],
-        "end": config["schedule_end"],
-        "target": target,
-        "gap_min": 3,
-        "gap_max": 5,
-    }
-    if not isinstance(state, dict) or any(state.get(key) != value for key, value in expected.items()):
-        state = _build_schedule_state(config, now)
-        _write(SCHEDULE_STATE_FILE, state)
+    state = _get_schedule_state(config, now)
     attempted = set(state.get("attempted", []))
     due = [slot for slot in state.get("slots", []) if slot <= relative and slot not in attempted]
     if not due:
@@ -307,22 +306,23 @@ def _scheduled_slot(config, now):
 
 
 def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key):
-    """One WorkManager tick using persisted randomized 3–5 minute slots."""
+    """One WorkManager tick using today's persisted random target and 3–5 minute slots."""
     config = get_config()
     if not config.get("auto_collect_enabled"):
         return json.dumps({"status": "disabled"})
     from datetime import date, datetime
     now = datetime.now().astimezone()
+    state_today = _get_schedule_state(config, now)
+    target = int(state_today.get("target", config["daily_target"]))
     import collector
     drafts = collector.load_json(DRAFTS_FILE)
     today = date.today().isoformat()
     count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") == "личный каталог")
-    target = min(int(config["daily_target"]), int(config["daily_limit"]))
     if count_today >= target:
-        return json.dumps({"status": "daily_target_reached", "count": count_today})
+        return json.dumps({"status": "daily_target_reached", "count": count_today, "target": target})
     slot, state, slot_status = _scheduled_slot(config, now)
     if slot_status != "due":
-        return json.dumps({"status": slot_status})
+        return json.dumps({"status": slot_status, "target": target})
     configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
     import bot
     added = int(collector.collect_releases(bot.anixart, max_new=1) or 0)
@@ -346,7 +346,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
                 collector.save_json(DRAFTS_FILE, drafts)
                 published = True
             break
-    return json.dumps({"status": "ok", "added": added, "published": published, "count_today": count_today + added, "dashboard": dashboard()}, ensure_ascii=False)
+    return json.dumps({"status": "ok", "added": added, "published": published, "count_today": count_today + added, "target": target, "dashboard": dashboard()}, ensure_ascii=False)
 
 def export_backup_json():
     """Export drafts, processing history and preferences; never export API secrets."""
