@@ -56,6 +56,12 @@ jobs:
                       defs.append(node.name)
               print(f"{name}: imports={sorted(set(imports))}; definitions={sorted(set(defs))}")
           PY
+      - name: Inspect API integration points
+        shell: bash
+        run: |
+          grep -nE 'genai|GEMINI_KEY|ANIXART_LOGIN|ANIXART_PASSWORD|LAST_SOURCES|send_comment|api.langsearch|LANGSEARCH' app/src/main/python/bot.py || true
+          grep -nE 'HISTORY_FILE|DRAFTS_FILE|collect_releases|save_personal_note|status' app/src/main/python/collector.py || true
+          grep -nE 'SCHEDULE|MIN_GAP|CHECK_INTERVAL|def main|publish|collect' app/src/main/python/auto_collect.py || true
       - name: Test Gemini REST compatibility layer
         shell: bash
         run: |
