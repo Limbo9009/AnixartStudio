@@ -69,8 +69,8 @@ def update_config(changes):
     target = int(config["daily_target"])
     limit = int(config["daily_limit"])
     interval = int(config["minimum_interval_minutes"])
-    if not 1 <= target <= 30 or not 1 <= limit <= 30 or target > limit:
-        raise ValueError("Daily target and limit must be between 1 and 30; target cannot exceed limit")
+    if not 1 <= target <= 999 or not 1 <= limit <= 999 or target > limit:
+        raise ValueError("Daily target and limit must be between 1 and 999; target cannot exceed limit")
     if not 1 <= interval <= 1440:
         raise ValueError("Minimum interval must be between 1 and 1440 minutes")
     for key in ("schedule_start", "schedule_end"):
@@ -175,6 +175,36 @@ def update_config_json(raw):
 
 
 SCHEDULE_STATE_FILE = os.path.join(APP_DIR, "schedule_state.json")
+
+def get_schedule_plan_json():
+    """Return today's exact planned WorkManager slots and their execution state."""
+    from datetime import date, datetime
+    import random
+    config = get_config()
+    now = datetime.now().astimezone()
+    start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
+    end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
+    start = start_dt.hour * 60 + start_dt.minute
+    end = end_dt.hour * 60 + end_dt.minute
+    duration = end - start if start <= end else 1440 - start + end
+    target = min(int(config["daily_target"]), int(config["daily_limit"]))
+    expected = {"date": now.date().isoformat(), "start": config["schedule_start"], "end": config["schedule_end"], "target": target}
+    state = _read(SCHEDULE_STATE_FILE, {})
+    if not isinstance(state, dict) or any(state.get(key) != value for key, value in expected.items()):
+        available = list(range(0, duration + 1, 15))
+        slots = sorted(random.sample(available, min(target, len(available))))
+        state = dict(expected, slots=slots, attempted=[], last_attempt=None)
+        _write(SCHEDULE_STATE_FILE, state)
+    attempted = set(state.get("attempted", []))
+    items = []
+    for offset in state.get("slots", []):
+        minute = (start + int(offset)) % 1440
+        items.append({"time": "{:02d}:{:02d}".format(minute // 60, minute % 60), "offset": int(offset), "status": "processed" if offset in attempted else ("due" if now.hour * 60 + now.minute >= minute and config["schedule_start"] <= config["schedule_end"] else "planned")})
+    drafts = _read(DRAFTS_FILE, [])
+    today = date.today().isoformat()
+    published_today = sum(1 for item in drafts if isinstance(item, dict) and str(item.get("published_at", "")).startswith(today))
+    return json.dumps({"date": today, "start": config["schedule_start"], "end": config["schedule_end"], "target": target, "daily_limit": int(config["daily_limit"]), "slots": items, "planned_count": len(items), "attempted_count": len(attempted), "published_today": published_today, "auto_collect_enabled": bool(config.get("auto_collect_enabled")), "auto_publish_enabled": bool(config.get("auto_publish_enabled"))}, ensure_ascii=False)
+
 
 def _scheduled_slot(config, now):
     import random
