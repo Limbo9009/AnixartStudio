@@ -174,36 +174,77 @@ def update_config_json(raw):
     return json.dumps(update_config(changes), ensure_ascii=False)
 
 
+SCHEDULE_STATE_FILE = os.path.join(APP_DIR, "schedule_state.json")
+
+def _scheduled_slot(config, now):
+    import random
+    start = datetime.strptime(config["schedule_start"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_start"], "%H:%M").minute
+    end = datetime.strptime(config["schedule_end"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_end"], "%H:%M").minute
+    current = now.hour * 60 + now.minute
+    if start <= end:
+        if current < start or current > end:
+            return None, None, "outside_schedule"
+        relative = current - start
+        duration = end - start
+    else:
+        if current >= start:
+            relative = current - start
+        elif current <= end:
+            relative = 1440 - start + current
+        else:
+            return None, None, "outside_schedule"
+        duration = 1440 - start + end
+    target = min(int(config["daily_target"]), int(config["daily_limit"]))
+    state = _read(SCHEDULE_STATE_FILE, {})
+    expected = {"date": now.date().isoformat(), "start": config["schedule_start"], "end": config["schedule_end"], "target": target}
+    if not isinstance(state, dict) or any(state.get(key) != value for key, value in expected.items()):
+        available = list(range(0, duration + 1, 15))
+        slots = sorted(random.sample(available, min(target, len(available))))
+        state = dict(expected, slots=slots, attempted=[], last_attempt=None)
+        _write(SCHEDULE_STATE_FILE, state)
+    attempted = set(state.get("attempted", []))
+    due = [slot for slot in state.get("slots", []) if slot <= relative and slot not in attempted]
+    if not due:
+        return None, state, "not_due"
+    last = state.get("last_attempt")
+    if last:
+        try:
+            from datetime import timedelta
+            if now - datetime.fromisoformat(last) < timedelta(minutes=int(config["minimum_interval_minutes"])):
+                return None, state, "minimum_gap"
+        except (TypeError, ValueError):
+            pass
+    return due[0], state, "due"
+
+
 def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key):
-    """One WorkManager tick. Collection and publishing are separately opt-in."""
+    """One WorkManager tick using randomized 15-minute slots; automation is opt-in."""
     config = get_config()
     if not config.get("auto_collect_enabled"):
         return json.dumps({"status": "disabled"})
-    from datetime import date, datetime, time as clock_time
+    from datetime import date, datetime
     now = datetime.now().astimezone()
-    start = datetime.strptime(config["schedule_start"], "%H:%M").time()
-    end = datetime.strptime(config["schedule_end"], "%H:%M").time()
-    current = now.time().replace(tzinfo=None)
-    in_window = start <= current <= end if start <= end else (current >= start or current <= end)
-    if not in_window:
-        return json.dumps({"status": "outside_schedule"})
     import collector
     drafts = collector.load_json(DRAFTS_FILE)
     today = date.today().isoformat()
-    statuses = {"личный каталог", "опубликован"}
-    count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") in statuses)
+    count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") == "личный каталог")
     target = min(int(config["daily_target"]), int(config["daily_limit"]))
     if count_today >= target:
         return json.dumps({"status": "daily_target_reached", "count": count_today})
+    slot, state, slot_status = _scheduled_slot(config, now)
+    if slot_status != "due":
+        return json.dumps({"status": slot_status})
     configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
     import bot
     added = int(collector.collect_releases(bot.anixart, max_new=1) or 0)
+    state.setdefault("attempted", []).append(slot)
+    state["last_attempt"] = now.isoformat()
+    _write(SCHEDULE_STATE_FILE, state)
     published = False
-    if added and config.get("auto_publish_enabled"):
+    if config.get("auto_publish_enabled"):
         drafts = collector.load_json(DRAFTS_FILE)
-        for position in range(len(drafts) - 1, -1, -1):
-            item = drafts[position]
-            if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("date") != today:
+        for item in drafts:
+            if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("published_at"):
                 continue
             try:
                 _assert_publish_allowed(drafts)
@@ -217,7 +258,6 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
                 published = True
             break
     return json.dumps({"status": "ok", "added": added, "published": published, "count_today": count_today + added, "dashboard": dashboard()}, ensure_ascii=False)
-
 
 def export_backup_json():
     """Export drafts, processing history and preferences; never export API secrets."""
