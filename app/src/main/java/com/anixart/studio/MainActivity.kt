@@ -10,11 +10,13 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : AppCompatActivity() {
     private val bg = Color.rgb(16, 11, 29)
@@ -22,12 +24,11 @@ class MainActivity : AppCompatActivity() {
     private val purple = Color.rgb(167, 112, 255)
     private val muted = Color.rgb(174, 160, 197)
     private val handler = Handler(Looper.getMainLooper())
-    private var running = false
     private var selected = 0
+    private var pulseAnimator: ValueAnimator? = null
     private lateinit var root: LinearLayout
-    private lateinit var status: TextView
-    private lateinit var launchButton: TextView
-    private lateinit var stopButton: TextView
+    private lateinit var pageHost: LinearLayout
+    private lateinit var navBar: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,55 +37,72 @@ class MainActivity : AppCompatActivity() {
         showWelcome()
     }
 
+    private fun applySafeInsets(view: View) {
+        ViewCompat.setOnApplyWindowInsetsListener(view) { target, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            target.setPadding(
+                bars.left + dp(16),
+                bars.top + dp(12),
+                bars.right + dp(16),
+                bars.bottom + dp(8)
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(view)
+    }
+
     private fun showWelcome() {
         val welcome = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(28, 28, 28, 28)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(35, 18, 64), Color.rgb(16, 11, 29), Color.rgb(47, 20, 77))
+                intArrayOf(Color.rgb(35, 18, 64), bg, Color.rgb(47, 20, 77))
             )
         }
         val glow = TextView(this).apply {
             text = "✦"
-            textSize = 42f
+            textSize = 46f
             setTextColor(Color.rgb(207, 176, 255))
             gravity = Gravity.CENTER
         }
         val title = TextView(this).apply {
             text = "Добро пожаловать"
-            textSize = 30f
+            textSize = 28f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            letterSpacing = 0.015f
             alpha = 0f
-            translationY = 18f
+            translationY = dp(14).toFloat()
+            setPadding(dp(8), 0, dp(8), 0)
         }
-        val subtitle = TextView(this).apply {
-            text = "ANIXART STUDIO"
-            textSize = 12f
-            letterSpacing = 0.28f
-            setTextColor(Color.rgb(197, 165, 255))
+        val subtitle = label("ANIXART STUDIO", 12f, Color.rgb(197, 165, 255)).apply {
+            letterSpacing = 0.25f
             gravity = Gravity.CENTER
             alpha = 0f
         }
         welcome.addView(glow)
-        welcome.addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
-        welcome.addView(subtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
+        welcome.addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+        welcome.addView(subtitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        applySafeInsets(welcome)
         setContentView(welcome)
-        title.animate().alpha(1f).translationY(0f).setDuration(850).setStartDelay(250).start()
-        subtitle.animate().alpha(1f).setDuration(900).setStartDelay(750).start()
-        val pulse = ValueAnimator.ofFloat(0.82f, 1.12f, 0.96f).apply {
+
+        title.animate().alpha(1f).translationY(0f).setDuration(850).setStartDelay(200).start()
+        subtitle.animate().alpha(1f).setDuration(900).setStartDelay(650).start()
+        pulseAnimator = ValueAnimator.ofFloat(0.82f, 1.12f, 0.96f).apply {
             duration = 1800
             repeatCount = ValueAnimator.INFINITE
             interpolator = AccelerateDecelerateInterpolator()
-            addUpdateListener { glow.scaleX = it.animatedValue as Float; glow.scaleY = it.animatedValue as Float }
+            addUpdateListener {
+                val scale = it.animatedValue as Float
+                glow.scaleX = scale
+                glow.scaleY = scale
+            }
             start()
         }
         handler.postDelayed({
-            pulse.cancel()
+            pulseAnimator?.cancel()
+            pulseAnimator = null
             showDashboard()
         }, 3000)
     }
@@ -93,170 +111,233 @@ class MainActivity : AppCompatActivity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
+            clipChildren = false
+            clipToPadding = false
         }
-        val scroll = ScrollView(this).apply { setFillViewport(true) }
+        pageHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        navBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(8), dp(4), dp(4))
+            setBackgroundColor(Color.rgb(24, 17, 39))
+        }
+        root.addView(pageHost)
+        root.addView(navBar, LinearLayout.LayoutParams(-1, dp(68)))
+        applySafeInsets(root)
+        setContentView(root)
+        renderPage(0)
+    }
+
+    private fun renderPage(index: Int) {
+        selected = index
+        pageHost.removeAllViews()
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 24, 20, 18)
+            setPadding(0, dp(12), 0, dp(20))
         }
-        val top = LinearLayout(this).apply {
+        when (index) {
+            0 -> buildHome(content)
+            1 -> buildEmptyPage(content, "Черновики", "📝", "Здесь будут храниться подготовленные комментарии.", "Пока нет черновиков")
+            2 -> buildEmptyPage(content, "История", "🕘", "Здесь появятся результаты запусков и последние действия.", "История пока пуста")
+            3 -> buildSettings(content)
+        }
+        scroll.addView(content)
+        pageHost.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+        renderNavigation()
+    }
+
+    private fun buildHome(content: LinearLayout) {
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val brand = label("ANIXART\nSTUDIO", 18f, Color.WHITE).apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            letterSpacing = 0.08f
+        }
+        val spacer = View(this)
+        val avatar = label("✦", 22f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            background = rounded(purple, 16f)
+        }
+        top.addView(brand)
+        top.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(avatar, LinearLayout.LayoutParams(dp(44), dp(44)))
+        content.addView(top)
+
+        content.addView(label("Твоя студия\nаниме-коллекции", 27f, Color.WHITE).apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(26) })
+        content.addView(label("Управляй поиском, черновиками и историей в одном месте.", 14f, muted),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        val statusCard = card()
+        val statusTitle = label("СОСТОЯНИЕ СИСТЕМЫ", 11f, muted).apply { letterSpacing = 0.12f }
+        statusCard.addView(statusTitle)
+        statusCard.addView(label("●  Остановлен", 18f, Color.WHITE),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val brand = TextView(this).apply {
-            text = "ANIXART\nSTUDIO"
-            textSize = 19f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            letterSpacing = 0.08f
-        }
-        val topSpacer = View(this)
-        val avatar = TextView(this).apply {
-            text = "✦"
-            textSize = 22f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = rounded(purple, 18f)
-        }
-        top.addView(brand)
-        top.addView(topSpacer, LinearLayout.LayoutParams(0, 1, 1f))
-        top.addView(avatar, LinearLayout.LayoutParams(48, 48))
-        content.addView(top)
+        controls.addView(actionButton("▶  Запустить", purple) {
+            Toast.makeText(this, "Подключение Python-движка ещё не настроено", Toast.LENGTH_LONG).show()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
+        controls.addView(actionButton("■  Стоп", Color.rgb(76, 57, 98)) {
+            Toast.makeText(this, "Фоновый движок пока не запущен", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6) })
+        statusCard.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        content.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(22) })
 
-        val greeting = TextView(this).apply {
-            text = "Твоя студия\nаниме-коллекции"
-            textSize = 27f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            setLineSpacing(2f, 1f)
-        }
-        content.addView(greeting, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 28 })
-        val description = label("Управляй поиском, черновиками и историей в одном месте.", 14f, muted)
-        content.addView(description, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 8 })
-
-        val statusCard = card()
-        val statusTitle = label("СОСТОЯНИЕ СИСТЕМЫ", 11f, muted)
-        statusTitle.letterSpacing = 0.12f
-        statusCard.addView(statusTitle)
-        status = label("●  Остановлен", 18f, Color.WHITE)
-        statusCard.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10 })
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        launchButton = actionButton("▶  Запустить", purple)
-        stopButton = actionButton("■  Стоп", Color.rgb(76, 57, 98))
-        launchButton.setOnClickListener {
-            running = true
-            status.text = "●  Активен"
-            status.setTextColor(Color.rgb(145, 239, 190))
-        }
-        stopButton.setOnClickListener {
-            running = false
-            status.text = "●  Остановлен"
-            status.setTextColor(Color.WHITE)
-        }
-        controls.addView(launchButton, LinearLayout.LayoutParams(0, 52, 1f).apply { rightMargin = 7; topMargin = 18 })
-        controls.addView(stopButton, LinearLayout.LayoutParams(0, 52, 1f).apply { leftMargin = 7; topMargin = 18 })
-        statusCard.addView(controls)
-        content.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 24 })
-
-        val statsTitle = label("ОБЗОР", 12f, muted)
-        statsTitle.letterSpacing = 0.14f
-        content.addView(statsTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 26; bottomMargin = 12 })
+        sectionTitle(content, "ОБЗОР")
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        stats.addView(statCard("📝", "0", "Черновики"), LinearLayout.LayoutParams(0, 112, 1f).apply { rightMargin = 6 })
-        stats.addView(statCard("🎬", "0", "Найдено"), LinearLayout.LayoutParams(0, 112, 1f).apply { leftMargin = 3; rightMargin = 3 })
-        stats.addView(statCard("⚠️", "0", "Ошибки"), LinearLayout.LayoutParams(0, 112, 1f).apply { leftMargin = 6 })
+        stats.addView(statCard("📝", "0", "Черновики"), LinearLayout.LayoutParams(0, dp(112), 1f).apply { rightMargin = dp(5) })
+        stats.addView(statCard("🎬", "0", "Найдено"), LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+        stats.addView(statCard("⚠️", "0", "Ошибки"), LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(5) })
         content.addView(stats)
-        val quickTitle = label("БЫСТРЫЙ ДОСТУП", 12f, muted)
-        quickTitle.letterSpacing = 0.14f
-        content.addView(quickTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 26; bottomMargin = 12 })
-        content.addView(quickRow("📝", "Черновики", "Созданные комментарии", "›"))
-        content.addView(quickRow("🕘", "История", "Последние действия", "›"))
-        content.addView(quickRow("⚙️", "Настройки", "Расписание и параметры", "›"))
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(bottomBar())
-        setContentView(root)
+
+        sectionTitle(content, "БЫСТРЫЙ ДОСТУП")
+        content.addView(quickRow("📝", "Черновики", "Созданные комментарии") { renderPage(1) },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        content.addView(quickRow("🕘", "История", "Последние действия") { renderPage(2) },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        content.addView(quickRow("⚙️", "Настройки", "Расписание и параметры") { renderPage(3) })
     }
 
-    private fun bottomBar(): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+    private fun buildEmptyPage(content: LinearLayout, title: String, emoji: String, description: String, empty: String) {
+        pageHeader(content, title)
+        val box = card().apply {
             gravity = Gravity.CENTER
-            setPadding(8, 8, 8, 12)
-            setBackgroundColor(Color.rgb(24, 17, 39))
+            setPadding(dp(22), dp(34), dp(22), dp(34))
         }
+        box.addView(label(emoji, 38f, Color.WHITE).apply { gravity = Gravity.CENTER })
+        box.addView(label(empty, 17f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+        box.addView(label(description, 13f, muted).apply { gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
+    }
+
+    private fun buildSettings(content: LinearLayout) {
+        pageHeader(content, "Настройки")
+        content.addView(label("Параметры приложения", 14f, muted),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+        settingsRow(content, "🕒", "Расписание", "Время и интервалы сбора")
+        settingsRow(content, "🎯", "Лимит на день", "Планируемое количество черновиков")
+        settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
+        settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
+        settingsRow(content, "🔌", "Подключения", "Диагностика API и Python-движка")
+        content.addView(label("Настройки будут активированы после подключения движка.", 12f, muted),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+    }
+
+    private fun settingsRow(parent: LinearLayout, emoji: String, title: String, subtitle: String) {
+        parent.addView(quickRow(emoji, title, subtitle) {
+            Toast.makeText(this, "Этот раздел появится после подключения логики приложения", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+    }
+
+    private fun pageHeader(parent: LinearLayout, title: String) {
+        parent.addView(label("ANIXART STUDIO", 12f, purple).apply { letterSpacing = 0.18f })
+        parent.addView(label(title, 28f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+    }
+
+    private fun sectionTitle(parent: LinearLayout, title: String) {
+        parent.addView(label(title, 12f, muted).apply { letterSpacing = 0.14f },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24); bottomMargin = dp(12) })
+    }
+
+    private fun renderNavigation() {
+        navBar.removeAllViews()
         val items = listOf("🏠" to "Главная", "📝" to "Черновики", "🕘" to "История", "⚙️" to "Настройки")
         items.forEachIndexed { index, pair ->
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(4, 7, 4, 7)
-                background = if (index == selected) rounded(Color.rgb(63, 39, 91), 18f) else rounded(Color.TRANSPARENT, 18f)
+                setPadding(dp(3), dp(5), dp(3), dp(5))
+                background = rounded(if (index == selected) Color.rgb(63, 39, 91) else Color.TRANSPARENT, 16f)
                 isClickable = true
                 isFocusable = true
+                contentDescription = pair.second
                 setOnClickListener {
-                    selected = index
-                    for (i in 0 until bar.childCount) {
-                        val child = bar.getChildAt(i) as LinearLayout
-                        child.background = if (i == selected) rounded(Color.rgb(63, 39, 91), 18f) else rounded(Color.TRANSPARENT, 18f)
-                        child.animate().scaleX(if (i == selected) 1.08f else 1f).scaleY(if (i == selected) 1.08f else 1f).setDuration(160).start()
-                    }
+                    if (selected != index) renderPage(index)
+                    animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).withEndAction {
+                        animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    }.start()
                 }
             }
-            item.addView(label(pair.first, 22f, Color.WHITE).apply { gravity = Gravity.CENTER })
+            item.addView(label(pair.first, 21f, Color.WHITE).apply { gravity = Gravity.CENTER })
             item.addView(label(pair.second, 10f, if (index == selected) Color.WHITE else muted).apply { gravity = Gravity.CENTER })
-            bar.addView(item, LinearLayout.LayoutParams(0, 58, 1f).apply { leftMargin = 3; rightMargin = 3 })
+            navBar.addView(item, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+                leftMargin = dp(3)
+                rightMargin = dp(3)
+            })
         }
-        return bar
     }
 
-    private fun quickRow(emoji: String, title: String, sub: String, arrow: String): View {
+    private fun quickRow(emoji: String, title: String, subtitle: String, onClick: () -> Unit): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(14, 14, 14, 14)
-            background = rounded(panel, 20f)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = rounded(panel, 19f)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
         }
-        row.addView(label(emoji, 23f, Color.WHITE), LinearLayout.LayoutParams(42, -2))
+        row.addView(label(emoji, 22f, Color.WHITE), LinearLayout.LayoutParams(dp(42), -2))
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(label(title, 15f, Color.WHITE))
-        texts.addView(label(sub, 12f, muted).apply { setPadding(0, 4, 0, 0) })
+        texts.addView(label(subtitle, 12f, muted).apply { setPadding(0, dp(4), 0, 0) })
         row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(label(arrow, 24f, muted))
-        row.setOnClickListener { }
-        return row.apply { (layoutParams as? LinearLayout.LayoutParams)?.let { it.bottomMargin = 8 } }
+        row.addView(label("›", 24f, muted))
+        return row
     }
 
     private fun statCard(emoji: String, value: String, caption: String): View {
-        val box = card()
-        box.gravity = Gravity.CENTER_VERTICAL
+        val box = card().apply { gravity = Gravity.CENTER_VERTICAL }
         box.addView(label(emoji, 19f, Color.WHITE))
-        box.addView(label(value, 23f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD })
-        box.addView(label(caption, 11f, muted))
+        box.addView(label(value, 22f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        box.addView(label(caption, 10f, muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         return box
     }
 
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(16, 16, 16, 16)
-        background = rounded(panel, 22f)
+        setPadding(dp(15), dp(15), dp(15), dp(15))
+        background = rounded(panel, 21f)
+        clipChildren = false
     }
 
-    private fun actionButton(text: String, color: Int): TextView = TextView(this).apply {
-        this.text = text
-        textSize = 14f
-        typeface = Typeface.DEFAULT_BOLD
-        gravity = Gravity.CENTER
-        setTextColor(Color.WHITE)
-        background = rounded(color, 16f)
-        isClickable = true
-        isFocusable = true
-    }
+    private fun actionButton(text: String, color: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(color, 15f)
+            isClickable = true
+            isFocusable = true
+            minHeight = dp(48)
+            setOnClickListener { onClick() }
+        }
 
     private fun label(text: String, size: Float, color: Int): TextView = TextView(this).apply {
         this.text = text
         textSize = size
         setTextColor(color)
+        includeFontPadding = true
     }
 
     private fun rounded(color: Int, radiusDp: Float): GradientDrawable =
@@ -265,8 +346,12 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = radiusDp * resources.displayMetrics.density
         }
 
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        pulseAnimator?.cancel()
+        pulseAnimator = null
         super.onDestroy()
     }
 }
