@@ -6,6 +6,18 @@ Only the Client.models.generate_content call used by Anixart Studio is exposed.
 import requests
 
 
+def _json_value(value):
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, dict):
+        return {key: _json_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
+    if hasattr(value, "__dict__"):
+        return {key: _json_value(item) for key, item in value.__dict__.items() if not key.startswith("_")}
+    return str(value)
+
+
 class _Response:
     def __init__(self, payload):
         self._payload = payload
@@ -47,16 +59,18 @@ class _Models:
                 "top_k": "topK",
                 "max_output_tokens": "maxOutputTokens",
                 "response_mime_type": "responseMimeType",
-                "system_instruction": "systemInstruction",
-                "safety_settings": "safetySettings",
             }
             generation = {}
             for source, target in mapping.items():
                 value = cfg.get(source) if isinstance(cfg, dict) else None
                 if value is not None:
-                    generation[target] = value
+                    generation[target] = _json_value(value)
             if generation:
                 body["generationConfig"] = generation
+            for source, target in (("system_instruction", "systemInstruction"), ("safety_settings", "safetySettings")):
+                value = cfg.get(source) if isinstance(cfg, dict) else None
+                if value is not None:
+                    body[target] = _json_value(value)
         url = "https://generativelanguage.googleapis.com/v1beta/models/{0}:generateContent".format(model)
         response = requests.post(
             url,
