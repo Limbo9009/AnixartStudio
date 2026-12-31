@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.app.AlertDialog
-import android.app.ProgressDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -263,28 +262,22 @@ class MainActivity : AppCompatActivity() {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 val credentials = values()
                 dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
-                val progress = ProgressDialog(this).apply {
-                    setMessage("Сохраняю данные и проверяю API…")
-                    setCancelable(false)
-                    show()
-                }
+                Toast.makeText(this, "Сохраняю данные. Проверка продолжится в фоне — приложение останется доступным.", Toast.LENGTH_LONG).show()
                 Thread {
                     try {
                         CredentialStore.save(this, credentials)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) dialog.dismiss()
+                        }
                         PythonEngine.connect(this, credentials) { result ->
-                            if (!isFinishing && !isDestroyed) {
-                                progress.dismiss()
-                                dialog.dismiss()
-                                showDiagnostics(result)
-                            } else {
-                                progress.dismiss()
-                            }
+                            if (!isFinishing && !isDestroyed) showDiagnostics(result)
                         }
                     } catch (error: Exception) {
                         runOnUiThread {
-                            progress.dismiss()
-                            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
-                            Toast.makeText(this, "Ошибка: ${error.message}", Toast.LENGTH_LONG).show()
+                            if (!isFinishing && !isDestroyed) {
+                                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
+                                Toast.makeText(this, "Ошибка: ${error.message}", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                 }.start()
