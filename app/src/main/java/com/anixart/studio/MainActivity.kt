@@ -186,8 +186,11 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        controls.addView(actionButton("▶  Запустить", purple) {
-            Toast.makeText(this, "Подключение Python-движка ещё не настроено", Toast.LENGTH_LONG).show()
+        controls.addView(actionButton("▶  Проверить Python", purple) {
+            Toast.makeText(this, "Запускаю Python…", Toast.LENGTH_SHORT).show()
+            PythonEngine.check(this) { result ->
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+            }
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
         controls.addView(actionButton("■  Стоп", Color.rgb(76, 57, 98)) {
             Toast.makeText(this, "Фоновый движок пока не запущен", Toast.LENGTH_SHORT).show()
