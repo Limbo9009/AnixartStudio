@@ -406,9 +406,9 @@ class MainActivity : AppCompatActivity() {
         settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
         settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
         settingsRow(content, "🔌", "Подключения", "Диагностика API и Python-движка")
-        settingsRow(content, "⏱️", "Автоматический сбор", "Периодический поиск и сохранение черновиков")
+        settingsRow(content, "⏱️", "Автоматический сбор", "Проверка раз в 15 минут; Android может задерживать запуск")
         settingsRow(content, "🚀", "Автопубликация", "Публикация новых комментариев по расписанию")
-        content.addView(label("Настройки будут активированы после подключения движка.", 12f, muted),
+        content.addView(label("Автопубликация выключена по умолчанию. Все ключи хранятся локально в зашифрованном виде.", 12f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
     }
 
