@@ -72,8 +72,8 @@ jobs:
           python -m pip install requests
           PYTHONPATH=app/src/main/python python - <<'PY'
           from unittest.mock import patch
-          from google import genai, types
-          from google.genai import errors
+          from google import genai
+          from google.genai import types, errors
           class FakeResponse:
               status_code = 200
               text = ''
