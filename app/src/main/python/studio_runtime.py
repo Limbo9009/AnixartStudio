@@ -162,3 +162,49 @@ def publish_draft(gemini_key, anixart_login, anixart_password, langsearch_key, i
     draft["status"] = "опубликован"
     collector.save_json(DRAFTS_FILE, drafts)
     return {"status": "published", "release_id": release_id, "dashboard": dashboard()}
+
+
+def update_config_json(raw):
+    changes = json.loads(raw)
+    return json.dumps(update_config(changes), ensure_ascii=False)
+
+
+def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key):
+    """One WorkManager tick. Collection and publishing are separately opt-in."""
+    config = get_config()
+    if not config.get("auto_collect_enabled"):
+        return {"status": "disabled"}
+    from datetime import date, datetime, time as clock_time
+    now = datetime.now().astimezone()
+    start = datetime.strptime(config["schedule_start"], "%H:%M").time()
+    end = datetime.strptime(config["schedule_end"], "%H:%M").time()
+    current = now.time().replace(tzinfo=None)
+    in_window = start <= current <= end if start <= end else (current >= start or current <= end)
+    if not in_window:
+        return {"status": "outside_schedule"}
+    import collector
+    drafts = collector.load_json(DRAFTS_FILE)
+    today = date.today().isoformat()
+    statuses = {"личный каталог", "опубликован"}
+    count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") in statuses)
+    target = min(int(config["daily_target"]), int(config["daily_limit"]))
+    if count_today >= target:
+        return {"status": "daily_target_reached", "count": count_today}
+    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+    import bot
+    added = int(collector.collect_releases(bot.anixart, max_new=1) or 0)
+    published = False
+    if added and config.get("auto_publish_enabled"):
+        drafts = collector.load_json(DRAFTS_FILE)
+        for position in range(len(drafts) - 1, -1, -1):
+            item = drafts[position]
+            if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("date") != today:
+                continue
+            response = bot.anixart.send_comment(message=str(item.get("comment") or ""), release_id=int(item.get("id") or 0))
+            if isinstance(response, dict) and response.get("code") == 0:
+                item["status"] = "опубликован"
+                item["published_at"] = now.isoformat()
+                collector.save_json(DRAFTS_FILE, drafts)
+                published = True
+            break
+    return {"status": "ok", "added": added, "published": published, "count_today": count_today + added, "dashboard": dashboard()}
