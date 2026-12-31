@@ -9,6 +9,8 @@ import android.app.AlertDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Build
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -54,6 +56,9 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         AutoCollectScheduler.ensureScheduled(this)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7001)
+        }
         showWelcome()
     }
 
@@ -394,13 +399,13 @@ class MainActivity : AppCompatActivity() {
         PythonEngine.getConfig(this) { raw ->
             try {
                 val config = org.json.JSONObject(raw)
-                val key = if (title == "Автопубликация") "auto_publish_enabled" else "auto_collect_enabled"
+                val key = when (title) { "Автопубликация" -> "auto_publish_enabled"; "Уведомления" -> "notifications_enabled"; else -> "auto_collect_enabled" }
                 val current = config.optBoolean(key, false)
                 if (title == "Автопубликация" && !current && !config.optBoolean("auto_collect_enabled", false)) {
                     Toast.makeText(this, "Сначала включите автоматический сбор", Toast.LENGTH_LONG).show()
                     return@getConfig
                 }
-                if (!current) {
+                if (!current && title != "Уведомления") {
                     val credentials = CredentialStore.load(this)
                     if (listOf("gemini", "anixart_login", "anixart_password", "langsearch").any { credentials[it].isNullOrBlank() }) {
                         showCredentialsDialog()
@@ -408,7 +413,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 val action = if (current) "Отключить" else "Включить"
-                val warning = if (title == "Автопубликация") "Новые комментарии будут автоматически отправляться в Anixart. Включайте только если уверены." else "Приложение будет периодически собирать новые черновики в заданное время."
+                val warning = when (title) { "Автопубликация" -> "Новые комментарии будут автоматически отправляться в Anixart. Включайте только если уверены."; "Уведомления" -> "Показывать уведомления о новых черновиках."; else -> "Приложение будет периодически собирать новые черновики в заданное время." }
                 AlertDialog.Builder(this).setTitle("$action: $title").setMessage(warning)
                     .setNegativeButton("Отмена", null)
                     .setPositiveButton(action) { _, _ ->
@@ -465,7 +470,7 @@ class MainActivity : AppCompatActivity() {
         parent.addView(quickRow(emoji, title, subtitle) {
             when (title) {
                 "Подключения" -> showCredentialsDialog()
-                "Автоматический сбор", "Автопубликация" -> toggleRuntimeSetting(title)
+                "Автоматический сбор", "Автопубликация", "Уведомления" -> toggleRuntimeSetting(title)
                 "Расписание" -> showScheduleDialog()
                 "Резервные копии" -> backupLauncher.launch("AnixartStudio-backup.json")
                 "Лимит на день" -> showDailyLimitDialog()
