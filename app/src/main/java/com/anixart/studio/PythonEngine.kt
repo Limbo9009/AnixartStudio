@@ -101,7 +101,11 @@ object PythonEngine {
     fun updateConfig(context: Context, json: String, onResult: (String) -> Unit) {
         executeRuntime(context, onResult) { module -> module.callAttr("update_config_json", json).toString() }
     }
+    fun exportBackup(context: Context, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module -> module.callAttr("export_backup_json").toString() }
+    }
 }
+
 
 
 
