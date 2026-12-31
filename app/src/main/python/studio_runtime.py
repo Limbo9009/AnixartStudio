@@ -64,6 +64,8 @@ def update_config(changes):
         raise ValueError("Unknown settings: " + ", ".join(sorted(unknown)))
     config = get_config()
     config.update(changes)
+    if changes.get("auto_collect_enabled") is False:
+        config["auto_publish_enabled"] = False
     target = int(config["daily_target"])
     limit = int(config["daily_limit"])
     interval = int(config["minimum_interval_minutes"])
