@@ -21,6 +21,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
@@ -29,6 +30,18 @@ class MainActivity : AppCompatActivity() {
     private val panel = Color.rgb(38, 28, 55)
     private val purple = Color.rgb(167, 112, 255)
     private val muted = Color.rgb(174, 160, 197)
+    private val backupLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            PythonEngine.exportBackup(this) { raw ->
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(raw.toByteArray(Charsets.UTF_8)) }
+                    Toast.makeText(this, "Резервная копия сохранена", Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    Toast.makeText(this, "Ошибка сохранения: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     private val handler = Handler(Looper.getMainLooper())
     private var selected = 0
     private var pulseAnimator: ValueAnimator? = null
@@ -454,6 +467,7 @@ class MainActivity : AppCompatActivity() {
                 "Подключения" -> showCredentialsDialog()
                 "Автоматический сбор", "Автопубликация" -> toggleRuntimeSetting(title)
                 "Расписание" -> showScheduleDialog()
+                "Резервные копии" -> backupLauncher.launch("AnixartStudio-backup.json")
                 "Лимит на день" -> showDailyLimitDialog()
                 else -> Toast.makeText(this, "Раздел пока не активирован", Toast.LENGTH_SHORT).show()
             }
