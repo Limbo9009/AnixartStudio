@@ -435,7 +435,7 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         settingsRow(content, "🕒", "Расписание", "Время и интервалы сбора")
         settingsRow(content, "🗓️", "План на сегодня", "Точное время плановых запусков и число комментариев")
-        settingsRow(content, "🎯", "Цель и лимит на день", "Количество комментариев и жёсткий суточный предел")
+        settingsRow(content, "🎯", "Количество на день", "Случайное число комментариев в заданном диапазоне")
         settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
         settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
         settingsRow(content, "🔌", "Подключения", "Ключи API и проверка входа")
@@ -514,19 +514,19 @@ class MainActivity : AppCompatActivity() {
                 val form = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(20), dp(8), dp(20), dp(8))
-                    addView(label("Сколько комментариев планировать на день", 13f, muted))
+                    addView(label("Минимум комментариев за день", 13f, muted))
                     addView(target, LinearLayout.LayoutParams(-1, dp(54)))
-                    addView(label("Жёсткий максимум публикаций в сутки", 13f, muted))
+                    addView(label("Максимум комментариев за день", 13f, muted))
                     addView(limit, LinearLayout.LayoutParams(-1, dp(54)))
                 }
-                AlertDialog.Builder(this).setTitle("Цель и лимит на день")
-                    .setMessage("Оба значения — от 1 до 999. Цель не может превышать максимальный лимит.")
+                AlertDialog.Builder(this).setTitle("Количество на день")
+                    .setMessage("Приложение каждый день выберет случайное количество от минимума до максимума включительно.")
                     .setView(form).setNegativeButton("Отмена", null)
                     .setPositiveButton("Сохранить") { _, _ ->
                         val targetValue = target.text.toString().toIntOrNull() ?: 0
                         val limitValue = limit.text.toString().toIntOrNull() ?: 0
                         if (targetValue !in 1..999 || limitValue !in 1..999 || targetValue > limitValue) {
-                            Toast.makeText(this, "Проверьте значения: цель должна быть не больше лимита (1–999)", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, "Минимум должен быть от 1 до 999 и не превышать максимум", Toast.LENGTH_LONG).show()
                         } else {
                             val changes = org.json.JSONObject().put("daily_target", targetValue).put("daily_limit", limitValue).toString()
                             PythonEngine.updateConfig(this, changes) { showDiagnostics(it) }
@@ -546,7 +546,7 @@ class MainActivity : AppCompatActivity() {
                     setPadding(dp(18), dp(10), dp(18), dp(10))
                 }
                 body.addView(label("На сегодня: ${plan.optString("date")}", 14f, Color.WHITE))
-                body.addView(label("План: ${plan.optInt("planned_count")} из ${plan.optInt("target")} комментариев", 16f, Color.WHITE).apply {
+                body.addView(label("На сегодня выбрано: ${plan.optInt("target")} комментариев (диапазон ${plan.optInt("minimum_target")}–${plan.optInt("maximum_target")})", 16f, Color.WHITE).apply {
                     typeface = Typeface.DEFAULT_BOLD
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
                 body.addView(label("Опубликовано сегодня: ${plan.optInt("published_today")}. Выполнено плановых запусков: ${plan.optInt("attempted_count")}.", 12f, muted),
