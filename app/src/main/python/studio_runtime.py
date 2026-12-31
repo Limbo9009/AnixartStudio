@@ -115,9 +115,31 @@ def dashboard_json():
     return json.dumps(dashboard(), ensure_ascii=False)
 
 
+def _is_dns_resolution_error(error):
+    import socket
+    if isinstance(error, socket.gaierror):
+        return True
+    message = str(error).lower()
+    return any(marker in message for marker in (
+        "nameresolutionerror", "failed to resolve", "getaddrinfo failed",
+        "temporary failure in name resolution", "nodename nor servname",
+    ))
+
+
+def _set_anixart_api_base(bot, base_url):
+    api_class = getattr(bot, "Anixart", None)
+    if api_class is None:
+        raise RuntimeError("Не удалось определить API-клиент Anixart")
+    # API_URL is inherited by the bundled wrapper; setting it on the concrete
+    # class overrides the old hard-coded host without editing the bundled ZIP.
+    setattr(api_class, "API_URL", base_url)
+
+
 def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
-    """Initialize live API clients from secrets supplied by Android at runtime."""
+    """Initialize clients; prefer the current Anixart API host and fall back on DNS failure."""
     import os
+    import socket
+    from urllib.parse import urlparse
     if not all((gemini_key, anixart_login, anixart_password, langsearch_key)):
         raise ValueError("Заполните ключи Gemini и LangSearch, логин и пароль Anixart")
     import bot
@@ -125,9 +147,34 @@ def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
     bot.ANIXART_LOGIN = str(anixart_login)
     bot.ANIXART_PASSWORD = str(anixart_password)
     os.environ["LANGSEARCH_API_KEY"] = str(langsearch_key)
-    bot.init_clients()
-    if not getattr(getattr(bot, "anixart", None), "token", None):
-        raise RuntimeError("Anixart не вернул токен авторизации; проверьте логин и пароль")
+
+    old_base = getattr(getattr(bot, "Anixart", object), "API_URL", "https://api.anixart.tv")
+    candidates = ["https://api.anixsekai.com"]
+    if old_base not in candidates:
+        candidates.append(old_base)
+    failures = []
+    for base_url in candidates:
+        host = urlparse(base_url).hostname
+        try:
+            socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        except socket.gaierror as exc:
+            failures.append(host + ": " + str(exc))
+            continue
+        _set_anixart_api_base(bot, base_url)
+        try:
+            bot.init_clients()
+            if not getattr(getattr(bot, "anixart", None), "token", None):
+                raise RuntimeError("Anixart не вернул токен авторизации; проверьте логин и пароль")
+            return
+        except Exception as exc:
+            if not _is_dns_resolution_error(exc):
+                raise
+            failures.append(host + ": " + str(exc)[:180])
+    raise RuntimeError(
+        "Не удалось разрешить DNS адресов API Anixart. Проверены: "
+        + "; ".join(failures)
+        + ". Проверьте DNS/сеть телефона."
+    )
     return json.dumps({"status": "connected", "gemini": True, "langsearch": True, "anixart": True}, ensure_ascii=False)
 
 
@@ -414,7 +461,6 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
     state_today = _get_schedule_state(config, now)
     target = int(state_today.get("target", config["daily_target"]))
     import collector
-    _sync_profile_comments_to_history(bot.anixart, collector.HISTORY_FILE)
     drafts = collector.load_json(DRAFTS_FILE)
     today = date.today().isoformat()
     count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") == "личный каталог")
@@ -425,6 +471,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
         return json.dumps({"status": slot_status, "target": target})
     configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
     import bot
+    _sync_profile_comments_to_history(bot.anixart, collector.HISTORY_FILE)
     added = int(collector.collect_releases(bot.anixart, max_new=1) or 0)
     state.setdefault("attempted", []).append(slot)
     state["last_attempt"] = now.isoformat()
