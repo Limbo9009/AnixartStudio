@@ -18,7 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
     private val bg = Color.rgb(16, 11, 29)
-    private val panel = Color.rgb( thirty = 38, green = 28, blue = 55)
+    private val panel = Color.rgb(38, 28, 55)
     private val purple = Color.rgb(167, 112, 255)
     private val muted = Color.rgb(174, 160, 197)
     private val handler = Handler(Looper.getMainLooper())
