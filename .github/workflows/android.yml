@@ -65,7 +65,7 @@ jobs:
           echo '--- bot.py first 180 lines ---'
           sed -n '1,180p' app/src/main/python/bot.py
           echo '--- collector.py first 140 lines ---'
-          sed -n '1,140p' app/src/main/python/collector.py
+          sed -n '1,240p' app/src/main/python/collector.py
       - name: Test Gemini REST compatibility layer
         shell: bash
         run: |
