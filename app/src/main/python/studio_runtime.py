@@ -159,7 +159,7 @@ def publish_draft(gemini_key, anixart_login, anixart_password, langsearch_key, i
         raise RuntimeError("Anixart не подтвердил публикацию: " + str(response)[:300])
     from datetime import datetime
     draft["published_at"] = datetime.now().astimezone().isoformat()
-    draft["status"] = "опубликован"
+    draft["status"] = "личный каталог"
     collector.save_json(DRAFTS_FILE, drafts)
     return {"status": "published", "release_id": release_id, "dashboard": dashboard()}
 
@@ -202,7 +202,6 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
                 continue
             response = bot.anixart.send_comment(message=str(item.get("comment") or ""), release_id=int(item.get("id") or 0))
             if isinstance(response, dict) and response.get("code") == 0:
-                item["status"] = "опубликован"
                 item["published_at"] = now.isoformat()
                 collector.save_json(DRAFTS_FILE, drafts)
                 published = True
