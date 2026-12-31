@@ -108,7 +108,13 @@ jobs:
               raise AssertionError('Publishing must require explicit auto-collection enablement')
           except ValueError:
               pass
-          print('All embedded application modules imported; automation defaults are safely OFF')
+          studio_runtime.update_config({'auto_collect_enabled': True, 'auto_publish_enabled': True})
+          reset = studio_runtime.update_config({'auto_collect_enabled': False})
+          assert reset['auto_publish_enabled'] is False
+          backup = json.loads(studio_runtime.export_backup_json())
+          assert backup['format'] == 'anixart-studio-backup-v1'
+          assert 'credentials' not in backup
+          print('Modules, safe automation defaults, opt-in gates and credential-free backup passed')
           PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
