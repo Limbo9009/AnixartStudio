@@ -580,8 +580,7 @@ class MainActivity : AppCompatActivity() {
                 "Автоматический сбор", "Автопубликация", "Уведомления" -> toggleRuntimeSetting(title)
                 "Расписание" -> showScheduleDialog()
                 "Резервные копии" -> backupLauncher.launch("AnixartStudio-backup.json")
-                "Количество на день" -> showDailyLimitDialog()
-                "Цель и лимит на день" -> showDailyLimitDialog()
+                "Количество на день", "Количество комментариев на день", "Лимит на день", "Цель и лимит на день" -> showDailyLimitDialog()
                 "План на сегодня" -> showSchedulePlanDialog()
                 else -> Toast.makeText(this, "Раздел пока не активирован", Toast.LENGTH_SHORT).show()
             }
