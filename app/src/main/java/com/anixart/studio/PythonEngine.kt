@@ -65,6 +65,18 @@ object PythonEngine {
         }
     }
 
+    fun generateTestComment(context: Context, credentials: Map<String, String>, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module ->
+            module.callAttr("generate_test_comment",
+                credentials["gemini"] ?: "", credentials["anixart_login"] ?: "",
+                credentials["anixart_password"] ?: "", credentials["langsearch"] ?: "").toString()
+        }
+    }
+
+    fun publishTestComment(context: Context, testId: String, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module -> module.callAttr("publish_test_comment", testId).toString() }
+    }
+
     private fun executeRuntime(context: Context, onResult: (String) -> Unit, action: (com.chaquo.python.PyObject) -> String) {
         executor.execute {
             val result = try {
