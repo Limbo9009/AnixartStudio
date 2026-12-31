@@ -450,7 +450,8 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
         collector.DRAFTS_FILE, collector.HISTORY_FILE = old_drafts, old_history
 
 
-def publish_test_comment(test_id):
+def publish_test_comment(gemini_key, anixart_login, anixart_password, langsearch_key, test_id):
+    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
     import bot
     import collector
     drafts = collector.load_json(TEST_DRAFTS_FILE)
