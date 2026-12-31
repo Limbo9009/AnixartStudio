@@ -62,6 +62,10 @@ jobs:
           grep -nE 'genai|GEMINI_KEY|ANIXART_LOGIN|ANIXART_PASSWORD|LAST_SOURCES|send_comment|api.langsearch|LANGSEARCH' app/src/main/python/bot.py || true
           grep -nE 'HISTORY_FILE|DRAFTS_FILE|collect_releases|save_personal_note|status' app/src/main/python/collector.py || true
           grep -nE 'SCHEDULE|MIN_GAP|CHECK_INTERVAL|def main|publish|collect' app/src/main/python/auto_collect.py || true
+          echo '--- bot.py first 180 lines ---'
+          sed -n '1,180p' app/src/main/python/bot.py
+          echo '--- collector.py first 140 lines ---'
+          sed -n '1,140p' app/src/main/python/collector.py
       - name: Test Gemini REST compatibility layer
         shell: bash
         run: |
