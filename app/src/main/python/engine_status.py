@@ -9,7 +9,7 @@ def health_check():
     checks = {}
     errors = {}
 
-    for name in ("requests", "google.genai", "anixart", "bot", "collector", "auto_collect"):
+    for name in ("requests", "google.genai", "anixart", "bot", "collector", "auto_collect", "studio_runtime"):
         try:
             importlib.import_module(name)
             checks[name] = True
@@ -34,10 +34,10 @@ def health_check():
                 "login", "discover_interesting", "discover_discussing",
                 "get_release_info", "send_comment"
             )
-            api_methods = {
-                method: bool(cls and callable(getattr(cls, method, None)))
+            api_methods.update({
+                "anixart." + method: bool(cls and callable(getattr(cls, method, None)))
                 for method in required
-            }
+            })
         except Exception as exc:
             errors["anixart_api"] = type(exc).__name__ + ": " + str(exc)[:240]
 
