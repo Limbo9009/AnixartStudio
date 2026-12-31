@@ -55,7 +55,10 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
-        AutoCollectScheduler.ensureScheduled(this)
+        PythonEngine.getConfig(this) { raw ->
+            val enabled = try { org.json.JSONObject(raw).optBoolean("auto_collect_enabled", false) } catch (_: Exception) { false }
+            if (enabled) AutoCollectScheduler.ensureScheduled(this) else AutoCollectScheduler.stop(this)
+        }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7001)
         }
