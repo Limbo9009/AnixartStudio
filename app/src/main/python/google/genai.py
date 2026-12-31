@@ -4,6 +4,7 @@ This avoids pydantic/native extensions which cannot be built by Chaquopy.
 Only the Client.models.generate_content call used by Anixart Studio is exposed.
 """
 import requests
+from . import errors
 
 
 def _json_value(value):
@@ -80,7 +81,7 @@ class _Models:
         )
         if response.status_code >= 400:
             detail = response.text[:500]
-            raise RuntimeError("Gemini HTTP {0}: {1}".format(response.status_code, detail))
+            raise (errors.ClientError if response.status_code < 500 else errors.ServerError)("Gemini HTTP {0}: {1}".format(response.status_code, detail), code=response.status_code, response=response)
         return _Response(response.json())
 
 
