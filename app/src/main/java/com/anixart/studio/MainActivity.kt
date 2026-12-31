@@ -377,6 +377,77 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
     }
 
+    private fun toggleRuntimeSetting(title: String) {
+        PythonEngine.getConfig(this) { raw ->
+            try {
+                val config = org.json.JSONObject(raw)
+                val key = if (title == "Автопубликация") "auto_publish_enabled" else "auto_collect_enabled"
+                val current = config.optBoolean(key, false)
+                if (title == "Автопубликация" && !current && !config.optBoolean("auto_collect_enabled", false)) {
+                    Toast.makeText(this, "Сначала включите автоматический сбор", Toast.LENGTH_LONG).show()
+                    return@getConfig
+                }
+                if (!current) {
+                    val credentials = CredentialStore.load(this)
+                    if (listOf("gemini", "anixart_login", "anixart_password", "langsearch").any { credentials[it].isNullOrBlank() }) {
+                        showCredentialsDialog()
+                        return@getConfig
+                    }
+                }
+                val action = if (current) "Отключить" else "Включить"
+                val warning = if (title == "Автопубликация") "Новые комментарии будут автоматически отправляться в Anixart. Включайте только если уверены." else "Приложение будет периодически собирать новые черновики в заданное время."
+                AlertDialog.Builder(this).setTitle("$action: $title").setMessage(warning)
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton(action) { _, _ ->
+                        val changes = org.json.JSONObject().put(key, !current).toString()
+                        PythonEngine.updateConfig(this, changes) { result ->
+                            if (key == "auto_collect_enabled") {
+                                if (!current) AutoCollectScheduler.ensureScheduled(this) else AutoCollectScheduler.stop(this)
+                            }
+                            showDiagnostics(result)
+                        }
+                    }.show()
+            } catch (error: Exception) { showDiagnostics(raw) }
+        }
+    }
+
+    private fun showScheduleDialog() {
+        PythonEngine.getConfig(this) { raw ->
+            try {
+                val config = org.json.JSONObject(raw)
+                val start = EditText(this).apply { hint = "Начало, например 07:00"; setSingleLine(true); setText(config.optString("schedule_start", "07:00")) }
+                val end = EditText(this).apply { hint = "Окончание, например 23:00"; setSingleLine(true); setText(config.optString("schedule_end", "23:00")) }
+                val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)); addView(start); addView(end) }
+                AlertDialog.Builder(this).setTitle("Окно автоматического сбора").setView(form)
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Сохранить") { _, _ ->
+                        val changes = org.json.JSONObject().put("schedule_start", start.text.toString().trim()).put("schedule_end", end.text.toString().trim()).toString()
+                        PythonEngine.updateConfig(this, changes) { showDiagnostics(it) }
+                    }.show()
+            } catch (_: Exception) { showDiagnostics(raw) }
+        }
+    }
+
+    private fun showDailyLimitDialog() {
+        PythonEngine.getConfig(this) { raw ->
+            try {
+                val config = org.json.JSONObject(raw)
+                val target = EditText(this).apply {
+                    hint = "От 1 до 30 черновиков"
+                    inputType = InputType.TYPE_CLASS_NUMBER
+                    setText(config.optInt("daily_target", 25).toString())
+                }
+                AlertDialog.Builder(this).setTitle("Цель на день").setMessage("Максимум 30 новых комментариев в сутки.")
+                    .setView(target).setNegativeButton("Отмена", null)
+                    .setPositiveButton("Сохранить") { _, _ ->
+                        val value = target.text.toString().toIntOrNull() ?: 0
+                        val changes = org.json.JSONObject().put("daily_target", value).toString()
+                        PythonEngine.updateConfig(this, changes) { showDiagnostics(it) }
+                    }.show()
+            } catch (_: Exception) { showDiagnostics(raw) }
+        }
+    }
+
     private fun settingsRow(parent: LinearLayout, emoji: String, title: String, subtitle: String) {
         parent.addView(quickRow(emoji, title, subtitle) {
             when (title) {
