@@ -520,7 +520,7 @@ class MainActivity : AppCompatActivity() {
                         AlertDialog.Builder(this).setTitle(
                             if (networkError) "Нет соединения с Anixart" else "Ошибка генерации"
                         ).setMessage(
-                            if (networkError) "Не удалось подключиться к api.anixart.tv. Проверь интернет или DNS и повтори попытку. Тайтлы не считаются обработанными.\\n\\n$raw"
+                            if (networkError) "Не удалось подключиться к api.anixart.tv. Проверь интернет или DNS и повтори попытку. Тайтлы не считаются обработанными.\n\n$raw"
                             else raw
                         ).setPositiveButton("Закрыть", null).show()
                         return@generateTestComment
