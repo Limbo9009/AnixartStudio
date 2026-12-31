@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.app.AlertDialog
+import android.app.ProgressDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -240,15 +241,53 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnShowListener {
             fun values() = mapOf("gemini" to gemini.text.toString().trim(), "anixart_login" to login.text.toString().trim(), "anixart_password" to password.text.toString(), "langsearch" to langsearch.text.toString().trim())
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                CredentialStore.save(this, values())
-                Toast.makeText(this, "Ключи сохранены в защищённом хранилище", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
+                val credentials = values()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                Thread {
+                    try {
+                        CredentialStore.save(this, credentials)
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                Toast.makeText(this, "Ключи сохранены в защищённом хранилище", Toast.LENGTH_SHORT).show()
+                                dialog.dismiss()
+                            }
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            Toast.makeText(this, "Не удалось сохранить данные: ${error.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
             }
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 val credentials = values()
-                CredentialStore.save(this, credentials)
-                PythonEngine.connect(this, credentials) { result -> if (!isFinishing && !isDestroyed) showDiagnostics(result) }
-                Toast.makeText(this, "Проверяю подключение…", Toast.LENGTH_SHORT).show()
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+                val progress = ProgressDialog(this).apply {
+                    setMessage("Сохраняю данные и проверяю API…")
+                    setCancelable(false)
+                    show()
+                }
+                Thread {
+                    try {
+                        CredentialStore.save(this, credentials)
+                        PythonEngine.connect(this, credentials) { result ->
+                            if (!isFinishing && !isDestroyed) {
+                                progress.dismiss()
+                                dialog.dismiss()
+                                showDiagnostics(result)
+                            } else {
+                                progress.dismiss()
+                            }
+                        }
+                    } catch (error: Exception) {
+                        runOnUiThread {
+                            progress.dismiss()
+                            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
+                            Toast.makeText(this, "Ошибка: ${error.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
                 CredentialStore.clear(this)
@@ -402,7 +441,8 @@ class MainActivity : AppCompatActivity() {
         content.addView(label("Параметры приложения", 14f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         settingsRow(content, "🕒", "Расписание", "Время и интервалы сбора")
-        settingsRow(content, "🎯", "Лимит на день", "Планируемое количество черновиков")
+        settingsRow(content, "🗓️", "План на сегодня", "Точное время плановых запусков и число комментариев")
+        settingsRow(content, "🎯", "Цель и лимит на день", "Количество комментариев и жёсткий суточный предел")
         settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
         settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
         settingsRow(content, "🔌", "Подключения", "Ключи API и проверка входа")
@@ -469,17 +509,72 @@ class MainActivity : AppCompatActivity() {
             try {
                 val config = org.json.JSONObject(raw)
                 val target = EditText(this).apply {
-                    hint = "От 1 до 30 черновиков"
+                    hint = "Желаемое число, 1–999"
                     inputType = InputType.TYPE_CLASS_NUMBER
                     setText(config.optInt("daily_target", 25).toString())
                 }
-                AlertDialog.Builder(this).setTitle("Цель на день").setMessage("Максимум 30 новых комментариев в сутки.")
-                    .setView(target).setNegativeButton("Отмена", null)
+                val limit = EditText(this).apply {
+                    hint = "Максимальный предел, 1–999"
+                    inputType = InputType.TYPE_CLASS_NUMBER
+                    setText(config.optInt("daily_limit", 30).toString())
+                }
+                val form = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(20), dp(8), dp(20), dp(8))
+                    addView(label("Сколько комментариев планировать на день", 13f, muted))
+                    addView(target, LinearLayout.LayoutParams(-1, dp(54)))
+                    addView(label("Жёсткий максимум публикаций в сутки", 13f, muted))
+                    addView(limit, LinearLayout.LayoutParams(-1, dp(54)))
+                }
+                AlertDialog.Builder(this).setTitle("Цель и лимит на день")
+                    .setMessage("Оба значения — от 1 до 999. Цель не может превышать максимальный лимит.")
+                    .setView(form).setNegativeButton("Отмена", null)
                     .setPositiveButton("Сохранить") { _, _ ->
-                        val value = target.text.toString().toIntOrNull() ?: 0
-                        val changes = org.json.JSONObject().put("daily_target", value).toString()
-                        PythonEngine.updateConfig(this, changes) { showDiagnostics(it) }
+                        val targetValue = target.text.toString().toIntOrNull() ?: 0
+                        val limitValue = limit.text.toString().toIntOrNull() ?: 0
+                        if (targetValue !in 1..999 || limitValue !in 1..999 || targetValue > limitValue) {
+                            Toast.makeText(this, "Проверьте значения: цель должна быть не больше лимита (1–999)", Toast.LENGTH_LONG).show()
+                        } else {
+                            val changes = org.json.JSONObject().put("daily_target", targetValue).put("daily_limit", limitValue).toString()
+                            PythonEngine.updateConfig(this, changes) { showDiagnostics(it) }
+                        }
                     }.show()
+            } catch (_: Exception) { showDiagnostics(raw) }
+        }
+    }
+
+    private fun showSchedulePlanDialog() {
+        PythonEngine.getSchedulePlan(this) { raw ->
+            try {
+                val plan = org.json.JSONObject(raw)
+                val slots = plan.optJSONArray("slots") ?: org.json.JSONArray()
+                val body = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(18), dp(10), dp(18), dp(10))
+                }
+                body.addView(label("На сегодня: ${plan.optString("date")}", 14f, Color.WHITE))
+                body.addView(label("План: ${plan.optInt("planned_count")} из ${plan.optInt("target")} комментариев", 16f, Color.WHITE).apply {
+                    typeface = Typeface.DEFAULT_BOLD
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+                body.addView(label("Опубликовано сегодня: ${plan.optInt("published_today")}. Выполнено плановых запусков: ${plan.optInt("attempted_count")}.", 12f, muted),
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                val enabledText = if (plan.optBoolean("auto_publish_enabled")) "Автопубликация включена" else "Автопубликация выключена — время показывает плановые запуски сбора"
+                body.addView(label(enabledText, 12f, if (plan.optBoolean("auto_publish_enabled")) Color.rgb(150, 220, 170) else muted),
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+                if (slots.length() == 0) {
+                    body.addView(label("В расписании нет доступных запусков.", 13f, muted))
+                } else {
+                    for (i in 0 until slots.length()) {
+                        val item = slots.optJSONObject(i) ?: continue
+                        val status = if (item.optString("status") == "processed") "  • выполнено" else "  • ожидается"
+                        body.addView(label("${i + 1}.  ${item.optString("time")}$status", 14f, Color.WHITE),
+                            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                    }
+                }
+                val scroll = ScrollView(this).apply { addView(body) }
+                AlertDialog.Builder(this).setTitle("План публикаций на сегодня")
+                    .setView(scroll).setPositiveButton("Закрыть", null)
+                    .setNeutralButton("Обновить") { _, _ -> showSchedulePlanDialog() }.show()
             } catch (_: Exception) { showDiagnostics(raw) }
         }
     }
@@ -492,7 +587,8 @@ class MainActivity : AppCompatActivity() {
                 "Автоматический сбор", "Автопубликация", "Уведомления" -> toggleRuntimeSetting(title)
                 "Расписание" -> showScheduleDialog()
                 "Резервные копии" -> backupLauncher.launch("AnixartStudio-backup.json")
-                "Лимит на день" -> showDailyLimitDialog()
+                "Цель и лимит на день" -> showDailyLimitDialog()
+                "План на сегодня" -> showSchedulePlanDialog()
                 else -> Toast.makeText(this, "Раздел пока не активирован", Toast.LENGTH_SHORT).show()
             }
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
