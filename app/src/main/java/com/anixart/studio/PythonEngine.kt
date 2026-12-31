@@ -27,4 +27,18 @@ object PythonEngine {
             mainHandler.post { onResult(result) }
         }
     }
+    fun loadData(context: Context, kind: String, onResult: (String) -> Unit) {
+        executor.execute {
+            val result = try {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+                val module = Python.getInstance().getModule("studio_runtime")
+                val function = if (kind == "history") "get_history_json" else "get_drafts_json"
+                module.callAttr(function).toString()
+            } catch (error: Exception) {
+                "{\"error\":\"${error.javaClass.simpleName}: ${error.message ?: "unknown"}\"}"
+            }
+            mainHandler.post { onResult(result) }
+        }
+    }
 }
+
