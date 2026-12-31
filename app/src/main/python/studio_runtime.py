@@ -211,7 +211,7 @@ def _build_schedule_state(config, now):
             slots.append(slots[-1] + gap)
     state = dict(identity)
     state.update({
-        "target": count,
+        "target": target,
         "slots": slots,
         "attempted": [],
         "last_attempt": None,
