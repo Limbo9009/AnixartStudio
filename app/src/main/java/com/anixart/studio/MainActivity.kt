@@ -436,6 +436,7 @@ class MainActivity : AppCompatActivity() {
         settingsRow(content, "🕒", "Расписание", "Время и интервалы сбора")
         settingsRow(content, "🗓️", "План на сегодня", "Точное время плановых запусков и число комментариев")
         settingsRow(content, "🎯", "Количество на день", "Случайное число комментариев в заданном диапазоне")
+        settingsRow(content, "🧪", "Тестовый комментарий", "Сгенерировать пример или запланировать публикацию")
         settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
         settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
         settingsRow(content, "🔌", "Подключения", "Ключи API и проверка входа")
@@ -495,6 +496,68 @@ class MainActivity : AppCompatActivity() {
                     }.show()
             } catch (_: Exception) { showDiagnostics(raw) }
         }
+    }
+
+    private fun showTestCommentDialog() {
+        val credentials = CredentialStore.load(this)
+        if (listOf("gemini", "anixart_login", "anixart_password", "langsearch").any { credentials[it].isNullOrBlank() }) {
+            showCredentialsDialog()
+            return
+        }
+        AlertDialog.Builder(this).setTitle("Тестовый комментарий")
+            .setMessage("Бот выберет случайный релиз Anixart и сгенерирует комментарий. Тестовые записи хранятся отдельно от обычных черновиков и дневного счётчика.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сгенерировать") { _, _ ->
+                Toast.makeText(this, "Выбираю релиз и генерирую комментарий…", Toast.LENGTH_LONG).show()
+                PythonEngine.generateTestComment(this, credentials) { raw ->
+                    try {
+                        val result = org.json.JSONObject(raw)
+                        if (result.optString("status") != "ok") {
+                            AlertDialog.Builder(this).setTitle("Не удалось создать тест")
+                                .setMessage(result.optString("message", raw))
+                                .setPositiveButton("Закрыть", null).show()
+                            return@generateTestComment
+                        }
+                        val id = result.optString("test_id")
+                        val title = result.optString("title")
+                        val comment = result.optString("comment")
+                        val preview = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(18), dp(12), dp(18), dp(8))
+                            addView(label("Релиз: $title", 16f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD })
+                            addView(label(comment, 14f, Color.WHITE), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+                        }
+                        AlertDialog.Builder(this).setTitle("Предпросмотр комментария")
+                            .setView(ScrollView(this).apply { addView(preview) })
+                            .setNegativeButton("Закрыть", null)
+                            .setNeutralButton("Только сгенерировать", null)
+                            .setPositiveButton("Запланировать публикацию") { _, _ ->
+                                val now = java.util.Calendar.getInstance()
+                                android.app.TimePickerDialog(this, { _, hour, minute ->
+                                    val runAt = java.util.Calendar.getInstance().apply {
+                                        set(java.util.Calendar.HOUR_OF_DAY, hour)
+                                        set(java.util.Calendar.MINUTE, minute)
+                                        set(java.util.Calendar.SECOND, 0)
+                                        set(java.util.Calendar.MILLISECOND, 0)
+                                        if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                    }
+                                    val delay = (runAt.timeInMillis - System.currentTimeMillis()).coerceAtLeast(0L)
+                                    val request = androidx.work.OneTimeWorkRequestBuilder<TestCommentWorker>()
+                                        .setInputData(androidx.work.workDataOf("test_id" to id))
+                                        .setInitialDelay(delay, java.util.concurrent.TimeUnit.MILLISECONDS)
+                                        .setConstraints(androidx.work.Constraints.Builder()
+                                            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                                        .build()
+                                    androidx.work.WorkManager.getInstance(this).enqueueUniqueWork(
+                                        "anixart_test_comment_$id", androidx.work.ExistingWorkPolicy.REPLACE, request)
+                                    Toast.makeText(this, "Тестовая публикация запланирована на ${String.format("%02d:%02d", hour, minute)}", Toast.LENGTH_LONG).show()
+                                }, now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE), true).show()
+                            }.show()
+                    } catch (error: Exception) {
+                        showDiagnostics(raw + "\n" + (error.message ?: ""))
+                    }
+                }
+            }.show()
     }
 
     private fun showDailyLimitDialog() {
@@ -581,6 +644,7 @@ class MainActivity : AppCompatActivity() {
                 "Расписание" -> showScheduleDialog()
                 "Резервные копии" -> backupLauncher.launch("AnixartStudio-backup.json")
                 "Количество на день", "Количество комментариев на день", "Лимит на день", "Цель и лимит на день" -> showDailyLimitDialog()
+                "Тестовый комментарий" -> showTestCommentDialog()
                 "План на сегодня" -> showSchedulePlanDialog()
                 else -> Toast.makeText(this, "Раздел пока не активирован", Toast.LENGTH_SHORT).show()
             }
