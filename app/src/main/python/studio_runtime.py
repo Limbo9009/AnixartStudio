@@ -9,8 +9,8 @@ from datetime import datetime
 
 APP_DIR = os.path.join(os.path.expanduser("~"), ".anixart_studio")
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
-DRAFTS_FILE = os.path.join(APP_DIR, "drafts.json")
-HISTORY_FILE = os.path.join(APP_DIR, "history.json")
+DRAFTS_FILE = os.path.join(os.path.expanduser("~"), "drafts.json")
+HISTORY_FILE = os.path.join(os.path.expanduser("~"), "processed_releases.json")
 
 DEFAULT_CONFIG = {
     "auto_collect_enabled": False,
@@ -92,3 +92,21 @@ def dashboard():
         "history": history[-100:] if isinstance(history, list) else [],
         "storage_dir": APP_DIR,
     }
+
+
+def get_drafts_json():
+    value = _read(DRAFTS_FILE, [])
+    return json.dumps(value if isinstance(value, list) else [], ensure_ascii=False)
+
+
+def get_history_json():
+    value = _read(HISTORY_FILE, [])
+    return json.dumps(value if isinstance(value, list) else [], ensure_ascii=False)
+
+
+def get_config_json():
+    return json.dumps(get_config(), ensure_ascii=False)
+
+
+def dashboard_json():
+    return json.dumps(dashboard(), ensure_ascii=False)
