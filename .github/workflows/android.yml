@@ -72,16 +72,20 @@ jobs:
           python -m pip install requests
           PYTHONPATH=app/src/main/python python - <<'PY'
           from unittest.mock import patch
-          from google import genai
+          from google import genai, types
           class FakeResponse:
               status_code = 200
               text = ''
               def json(self):
                   return {'candidates': [{'content': {'parts': [{'text': 'ok'}]}}]}
           with patch('requests.post', return_value=FakeResponse()) as post:
-              result = genai.Client(api_key='test-key').models.generate_content(model='test-model', contents='ping')
+              config = types.GenerateContentConfig(temperature=0.3, system_instruction='Russian only')
+              result = genai.Client(api_key='test-key').models.generate_content(model='test-model', contents='ping', config=config)
               assert result.text == 'ok'
               assert post.call_args.kwargs['params']['key'] == 'test-key'
+              body = post.call_args.kwargs['json']
+              assert body['generationConfig']['temperature'] == 0.3
+              assert body['systemInstruction'] == 'Russian only'
           print('Gemini REST shim smoke test passed')
           PY
       - name: Smoke-test all embedded application modules
