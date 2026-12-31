@@ -90,6 +90,7 @@ def dashboard():
         "config": get_config(),
         "draft_count": len(drafts) if isinstance(drafts, list) else 0,
         "history_count": len(history) if isinstance(history, list) else 0,
+        "published_count": sum(1 for item in drafts if isinstance(item, dict) and item.get("published_at")) if isinstance(drafts, list) else 0,
         "drafts": drafts[-100:] if isinstance(drafts, list) else [],
         "history": history[-100:] if isinstance(history, list) else [],
         "storage_dir": APP_DIR,
