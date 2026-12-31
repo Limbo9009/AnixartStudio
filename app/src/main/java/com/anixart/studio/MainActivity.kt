@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        AutoCollectScheduler.ensureScheduled(this)
         showWelcome()
     }
 
@@ -370,14 +371,21 @@ class MainActivity : AppCompatActivity() {
         settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
         settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
         settingsRow(content, "🔌", "Подключения", "Диагностика API и Python-движка")
+        settingsRow(content, "⏱️", "Автоматический сбор", "Периодический поиск и сохранение черновиков")
+        settingsRow(content, "🚀", "Автопубликация", "Публикация новых комментариев по расписанию")
         content.addView(label("Настройки будут активированы после подключения движка.", 12f, muted),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
     }
 
     private fun settingsRow(parent: LinearLayout, emoji: String, title: String, subtitle: String) {
         parent.addView(quickRow(emoji, title, subtitle) {
-            if (title == "Подключения") showCredentialsDialog()
-            else Toast.makeText(this, "Этот параметр пока не подключён", Toast.LENGTH_SHORT).show()
+            when (title) {
+                "Подключения" -> showCredentialsDialog()
+                "Автоматический сбор", "Автопубликация" -> toggleRuntimeSetting(title)
+                "Расписание" -> showScheduleDialog()
+                "Лимит на день" -> showDailyLimitDialog()
+                else -> Toast.makeText(this, "Раздел пока не активирован", Toast.LENGTH_SHORT).show()
+            }
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
