@@ -110,7 +110,7 @@ class _Models:
             url,
             params={"key": self.api_key},
             json=body,
-            timeout=60,
+            timeout=20,
         )
         if response.status_code >= 400:
             detail = response.text[:500]
