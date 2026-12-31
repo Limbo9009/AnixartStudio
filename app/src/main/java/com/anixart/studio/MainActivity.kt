@@ -310,16 +310,17 @@ class MainActivity : AppCompatActivity() {
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val draftsStat = statCard("📝", "0", "Черновики")
         val foundStat = statCard("🎬", "0", "Обработано")
-        val errorsStat = statCard("⚠️", "0", "Ошибки")
+        val publishedStat = statCard("🚀", "0", "Опубликовано")
         stats.addView(draftsStat, LinearLayout.LayoutParams(0, dp(112), 1f).apply { rightMargin = dp(5) })
         stats.addView(foundStat, LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-        stats.addView(errorsStat, LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(5) })
+        stats.addView(publishedStat, LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(5) })
         content.addView(stats)
         PythonEngine.getDashboard(this) { raw ->
             try {
                 val data = org.json.JSONObject(raw)
                 updateStatCard(draftsStat, data.optInt("draft_count", 0).toString())
                 updateStatCard(foundStat, data.optInt("history_count", 0).toString())
+                updateStatCard(publishedStat, data.optInt("published_count", 0).toString())
             } catch (_: Exception) { }
         }
 
