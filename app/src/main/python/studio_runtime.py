@@ -176,46 +176,101 @@ def update_config_json(raw):
 
 SCHEDULE_STATE_FILE = os.path.join(APP_DIR, "schedule_state.json")
 
-def get_schedule_plan_json():
-    """Return today's exact planned WorkManager slots and their execution state."""
-    from datetime import date, datetime
+def _build_schedule_state(config, now):
+    """Create persisted slots with independently randomized 3–5 minute gaps."""
     import random
-    config = get_config()
-    now = datetime.now().astimezone()
     start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
     end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
     start = start_dt.hour * 60 + start_dt.minute
     end = end_dt.hour * 60 + end_dt.minute
     duration = end - start if start <= end else 1440 - start + end
     target = min(int(config["daily_target"]), int(config["daily_limit"]))
-    expected = {"date": now.date().isoformat(), "start": config["schedule_start"], "end": config["schedule_end"], "target": target}
+    count = min(target, duration // 3 + 1)
+    if count <= 0:
+        slots = []
+    else:
+        gaps = [random.randint(3, 5) for _ in range(count - 1)]
+        occupied = sum(gaps)
+        slack = max(0, duration - occupied)
+        first = random.randint(0, slack)
+        slots = [first]
+        for gap in gaps:
+            slots.append(slots[-1] + gap)
+    return {
+        "date": now.date().isoformat(),
+        "start": config["schedule_start"],
+        "end": config["schedule_end"],
+        "target": target,
+        "gap_min": 3,
+        "gap_max": 5,
+        "slots": slots,
+        "attempted": [],
+        "last_attempt": None,
+    }
+
+
+def get_schedule_plan_json():
+    """Return today's persisted plan with randomized 3–5 minute gaps."""
+    from datetime import date, datetime
+    config = get_config()
+    now = datetime.now().astimezone()
+    target = min(int(config["daily_target"]), int(config["daily_limit"]))
+    expected = {
+        "date": now.date().isoformat(),
+        "start": config["schedule_start"],
+        "end": config["schedule_end"],
+        "target": target,
+        "gap_min": 3,
+        "gap_max": 5,
+    }
     state = _read(SCHEDULE_STATE_FILE, {})
     if not isinstance(state, dict) or any(state.get(key) != value for key, value in expected.items()):
-        available = list(range(0, duration + 1, 15))
-        slots = sorted(random.sample(available, min(target, len(available))))
-        state = dict(expected, slots=slots, attempted=[], last_attempt=None)
+        state = _build_schedule_state(config, now)
         _write(SCHEDULE_STATE_FILE, state)
     attempted = set(state.get("attempted", []))
     items = []
     for offset in state.get("slots", []):
-        minute = (start + int(offset)) % 1440
-        items.append({"time": "{:02d}:{:02d}".format(minute // 60, minute % 60), "offset": int(offset), "status": "processed" if offset in attempted else ("due" if now.hour * 60 + now.minute >= minute and config["schedule_start"] <= config["schedule_end"] else "planned")})
+        minute = (datetime.strptime(config["schedule_start"], "%H:%M").hour * 60
+                  + datetime.strptime(config["schedule_start"], "%H:%M").minute
+                  + int(offset)) % 1440
+        current = now.hour * 60 + now.minute
+        start_minute = datetime.strptime(config["schedule_start"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_start"], "%H:%M").minute
+        end_minute = datetime.strptime(config["schedule_end"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_end"], "%H:%M").minute
+        due = (current >= minute if start_minute <= end_minute else
+               (current >= minute if minute >= start_minute else current <= end_minute))
+        items.append({
+            "time": "{:02d}:{:02d}".format(minute // 60, minute % 60),
+            "offset": int(offset),
+            "status": "processed" if offset in attempted else ("due" if due else "planned"),
+        })
     drafts = _read(DRAFTS_FILE, [])
     today = date.today().isoformat()
     published_today = sum(1 for item in drafts if isinstance(item, dict) and str(item.get("published_at", "")).startswith(today))
-    return json.dumps({"date": today, "start": config["schedule_start"], "end": config["schedule_end"], "target": target, "daily_limit": int(config["daily_limit"]), "slots": items, "planned_count": len(items), "attempted_count": len(attempted), "published_today": published_today, "auto_collect_enabled": bool(config.get("auto_collect_enabled")), "auto_publish_enabled": bool(config.get("auto_publish_enabled"))}, ensure_ascii=False)
+    return json.dumps({
+        "date": today,
+        "start": config["schedule_start"],
+        "end": config["schedule_end"],
+        "target": target,
+        "daily_limit": int(config["daily_limit"]),
+        "slots": items,
+        "planned_count": len(items),
+        "attempted_count": len(attempted),
+        "published_today": published_today,
+        "auto_collect_enabled": bool(config.get("auto_collect_enabled")),
+        "auto_publish_enabled": bool(config.get("auto_publish_enabled")),
+    }, ensure_ascii=False)
 
 
 def _scheduled_slot(config, now):
-    import random
-    start = datetime.strptime(config["schedule_start"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_start"], "%H:%M").minute
-    end = datetime.strptime(config["schedule_end"], "%H:%M").hour * 60 + datetime.strptime(config["schedule_end"], "%H:%M").minute
+    start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
+    end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
+    start = start_dt.hour * 60 + start_dt.minute
+    end = end_dt.hour * 60 + end_dt.minute
     current = now.hour * 60 + now.minute
     if start <= end:
         if current < start or current > end:
             return None, None, "outside_schedule"
         relative = current - start
-        duration = end - start
     else:
         if current >= start:
             relative = current - start
@@ -223,14 +278,18 @@ def _scheduled_slot(config, now):
             relative = 1440 - start + current
         else:
             return None, None, "outside_schedule"
-        duration = 1440 - start + end
     target = min(int(config["daily_target"]), int(config["daily_limit"]))
     state = _read(SCHEDULE_STATE_FILE, {})
-    expected = {"date": now.date().isoformat(), "start": config["schedule_start"], "end": config["schedule_end"], "target": target}
+    expected = {
+        "date": now.date().isoformat(),
+        "start": config["schedule_start"],
+        "end": config["schedule_end"],
+        "target": target,
+        "gap_min": 3,
+        "gap_max": 5,
+    }
     if not isinstance(state, dict) or any(state.get(key) != value for key, value in expected.items()):
-        available = list(range(0, duration + 1, 15))
-        slots = sorted(random.sample(available, min(target, len(available))))
-        state = dict(expected, slots=slots, attempted=[], last_attempt=None)
+        state = _build_schedule_state(config, now)
         _write(SCHEDULE_STATE_FILE, state)
     attempted = set(state.get("attempted", []))
     due = [slot for slot in state.get("slots", []) if slot <= relative and slot not in attempted]
@@ -240,7 +299,7 @@ def _scheduled_slot(config, now):
     if last:
         try:
             from datetime import timedelta
-            if now - datetime.fromisoformat(last) < timedelta(minutes=int(config["minimum_interval_minutes"])):
+            if now - datetime.fromisoformat(last) < timedelta(minutes=3):
                 return None, state, "minimum_gap"
         except (TypeError, ValueError):
             pass
@@ -248,7 +307,7 @@ def _scheduled_slot(config, now):
 
 
 def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key):
-    """One WorkManager tick using randomized 15-minute slots; automation is opt-in."""
+    """One WorkManager tick using persisted randomized 3–5 minute slots."""
     config = get_config()
     if not config.get("auto_collect_enabled"):
         return json.dumps({"status": "disabled"})
@@ -314,7 +373,7 @@ def _assert_publish_allowed(drafts):
             elapsed = datetime.now().astimezone() - datetime.fromisoformat(last)
         except (TypeError, ValueError):
             elapsed = timedelta(days=1)
-        required = timedelta(minutes=int(get_config()["minimum_interval_minutes"]))
+        required = timedelta(minutes=3)
         if elapsed < required:
             remaining = int((required - elapsed).total_seconds() // 60) + 1
             raise ValueError("Следующая публикация разрешена примерно через " + str(remaining) + " мин.")
