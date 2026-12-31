@@ -157,11 +157,13 @@ def publish_draft(gemini_key, anixart_login, anixart_password, langsearch_key, i
     release_id = int(draft.get("id") or 0)
     if not message or not release_id:
         raise ValueError("В черновике отсутствует текст или ID релиза")
+    _assert_publish_allowed(drafts)
     response = bot.anixart.send_comment(message=message, release_id=release_id)
     if not isinstance(response, dict) or response.get("code") != 0:
         raise RuntimeError("Anixart не подтвердил публикацию: " + str(response)[:300])
     from datetime import datetime
     draft["published_at"] = datetime.now().astimezone().isoformat()
+    _record_publish(draft["published_at"])
     draft["status"] = "личный каталог"
     collector.save_json(DRAFTS_FILE, drafts)
     return json.dumps({"status": "published", "release_id": release_id, "dashboard": dashboard()}, ensure_ascii=False)
@@ -203,9 +205,14 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
             item = drafts[position]
             if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("date") != today:
                 continue
+            try:
+                _assert_publish_allowed(drafts)
+            except ValueError:
+                break
             response = bot.anixart.send_comment(message=str(item.get("comment") or ""), release_id=int(item.get("id") or 0))
             if isinstance(response, dict) and response.get("code") == 0:
                 item["published_at"] = now.isoformat()
+                _record_publish(item["published_at"])
                 collector.save_json(DRAFTS_FILE, drafts)
                 published = True
             break
@@ -221,3 +228,26 @@ def export_backup_json():
         "drafts": _read(DRAFTS_FILE, []),
         "history": _read(HISTORY_FILE, []),
     }, ensure_ascii=False, indent=2)
+
+PUBLISH_STATE_FILE = os.path.join(APP_DIR, "publish_state.json")
+
+def _assert_publish_allowed(drafts):
+    from datetime import date, datetime, timedelta
+    today = date.today().isoformat()
+    published_today = sum(1 for item in drafts if isinstance(item, dict) and str(item.get("published_at", "")).startswith(today))
+    if published_today >= int(get_config()["daily_limit"]):
+        raise ValueError("Достигнут дневной лимит публикаций")
+    state = _read(PUBLISH_STATE_FILE, {})
+    last = state.get("last_published_at") if isinstance(state, dict) else None
+    if last:
+        try:
+            elapsed = datetime.now().astimezone() - datetime.fromisoformat(last)
+        except (TypeError, ValueError):
+            elapsed = timedelta(days=1)
+        required = timedelta(minutes=int(get_config()["minimum_interval_minutes"]))
+        if elapsed < required:
+            remaining = int((required - elapsed).total_seconds() // 60) + 1
+            raise ValueError("Следующая публикация разрешена примерно через " + str(remaining) + " мин.")
+
+def _record_publish(timestamp):
+    _write(PUBLISH_STATE_FILE, {"last_published_at": timestamp})
