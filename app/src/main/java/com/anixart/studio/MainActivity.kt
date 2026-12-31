@@ -2,6 +2,10 @@ package com.anixart.studio
 
 import android.animation.ValueAnimator
 import android.graphics.Color
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.app.AlertDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -154,6 +158,36 @@ class MainActivity : AppCompatActivity() {
         renderNavigation()
     }
 
+
+    private fun showDiagnostics(raw: String) {
+        val pretty = try { org.json.JSONObject(raw).toString(2) } catch (_: Exception) { raw }
+        val textView = TextView(this).apply {
+            text = pretty
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(textView)
+            setBackgroundColor(Color.rgb(25, 18, 38))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(scroll, LinearLayout.LayoutParams(-1, dp(360)))
+            addView(actionButton("Копировать результат", purple) {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Anixart Studio diagnostics", pretty))
+                Toast.makeText(this@MainActivity, "Диагностика скопирована", Toast.LENGTH_SHORT).show()
+            }, LinearLayout.LayoutParams(-1, dp(48)).apply {
+                setMargins(dp(14), dp(10), dp(14), dp(14))
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Диагностика Python").setView(container)
+            .setPositiveButton("Закрыть", null).show()
+    }
+
     private fun buildHome(content: LinearLayout) {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val brand = label("ANIXART\nSTUDIO", 18f, Color.WHITE).apply {
@@ -189,7 +223,7 @@ class MainActivity : AppCompatActivity() {
         controls.addView(actionButton("▶  Проверить Python", purple) {
             Toast.makeText(this, "Запускаю Python…", Toast.LENGTH_SHORT).show()
             PythonEngine.check(this) { result ->
-                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+                showDiagnostics(result)
             }
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
         controls.addView(actionButton("■  Стоп", Color.rgb(76, 57, 98)) {
