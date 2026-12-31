@@ -102,7 +102,7 @@ jobs:
           config = studio_runtime.get_config()
           assert config['auto_collect_enabled'] is False
           assert config['auto_publish_enabled'] is False
-          assert studio_runtime.scheduled_cycle('', '', '', '')['status'] == 'disabled'
+          assert json.loads(studio_runtime.scheduled_cycle('', '', '', ''))['status'] == 'disabled'
           try:
               studio_runtime.update_config({'auto_publish_enabled': True})
               raise AssertionError('Publishing must require explicit auto-collection enablement')
