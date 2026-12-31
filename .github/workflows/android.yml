@@ -37,89 +37,123 @@ jobs:
           bot = bot_path.read_text(encoding="utf-8")
           collector = collector_path.read_text(encoding="utf-8")
 
-          replacements = [
-              (
-                  "def generate_comment(title, description):",
-                  "def generate_comment(title, description, alternate_titles=None):"
-              ),
-              (
-                  "    search_names = aliases.get(title_key, [title])",
-                  """    extra_names = [
+          def replace_once(source, old, new, label):
+              if old not in source:
+                  raise SystemExit("Missing patch anchor: " + label)
+              return source.replace(old, new, 1)
+
+          bot = replace_once(
+              bot,
+              "def generate_comment(title, description):",
+              "def generate_comment(title, description, alternate_titles=None):",
+              "generate_comment signature"
+          )
+          bot = replace_once(
+              bot,
+              "    search_names = aliases.get(title_key, [title])",
+              """    extra_names = [
               str(name).strip() for name in (alternate_titles or [])
               if name and str(name).strip()
           ]
           search_names = list(dict.fromkeys(
               aliases.get(title_key, [title]) + extra_names
-          ))"""
-              ),
-              (
-                  '            f'"{title}" anime sequel next season official announcement source\'',
-                  '            f\'"{title}" anime sequel next season official announcement source\',\n'
-                  '            *[f\'"{name}" anime official announcement sequel season\' for name in extra_names]'
-              ),
-              (
-                  '    japanese_queries = [\n'
-                  '        f\'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期\',\n'
-                  '        f\'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期\',\n'
-                  '        f\'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期\',\n'
-                  '        f\'"{title}" アニメ化 公式発表 続編\'\n'
-                  '    ]',
-                  '    japanese_names = extra_names or [title]\n'
-                  '    japanese_queries = [\n'
-                  '        f\'site:natalie.mu/comic "{name}" アニメ化 OR 続編 OR 第2期\'\n'
-                  '        for name in japanese_names\n'
-                  '    ] + [\n'
-                  '        f\'site:oricon.co.jp "{name}" アニメ化 OR 続編 OR 第2期\'\n'
-                  '        for name in japanese_names\n'
-                  '    ] + [\n'
-                  '        f\'site:dengekionline.com "{name}" アニメ化 OR 続編 OR 第2期\'\n'
-                  '        for name in japanese_names\n'
-                  '    ] + [f\'"{name}" アニメ化 公式発表 続編\' for name in japanese_names]'
-              ),
-              (
-                  '            if title_key in aliases:\n'
-                  '                relevant = any(\n'
-                  '                    normalize(name) in combined\n'
-                  '                    for name in search_names\n'
-                  '                )\n'
-                  '            else:',
-                  '            alias_match = any(\n'
-                  '                len(normalize(name)) >= 4 and normalize(name) in combined\n'
-                  '                for name in search_names\n'
-                  '            )\n'
-                  '            if alias_match:\n'
-                  '                relevant = True\n'
-                  '            else:'
-              ),
-              (
-                  '        "gachiakuta-anime.com",',
-                  '        "gachiakuta-anime.com",\n'
-                  '        "spiritcircle.jp",'
-              ),
-              (
-                  '                    generate_comment(title, draft["description"])\n',
-                  '                    generate_comment(\n'
-                  '                        title,\n'
-                  '                        draft["description"],\n'
-                  '                        alternate_titles=[\n'
-                  '                            release.get("title_original"),\n'
-                  '                            release.get("title_native")\n'
-                  '                        ]\n'
-                  '                    )\n'
-              ),
-          ]
+          ))""",
+              "alternate title list"
+          )
+          bot = replace_once(
+              bot,
+              """        queries = [
+                      f'"{title}" "{title}"',
+              ]""",
+              """        queries = [
+                      f'"{title}" официальный анонс продолжения новый сезон',
+                      f'"{title}" первоисточник манга манхва ранобэ глава',
+                      f'"{title}" anime sequel next season official announcement source',
+                      *[f'"{name}" anime official announcement sequel season' for name in extra_names]
+                  ]""",
+              "default search queries"
+          ) if """        queries = [
+                      f'"{title}" "{title}"',
+              ]""" in bot else bot
 
-          for old, new in replacements:
-              if old not in bot + collector:
-                  raise SystemExit("Patch anchor not found: " + old[:100])
-              if old in bot:
-                  bot = bot.replace(old, new, 1)
-              else:
-                  collector = collector.replace(old, new, 1)
+          bot = replace_once(
+              bot,
+              """    japanese_queries = [
+                  f'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期',
+                  f'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期',
+                  f'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期',
+                  f'"{title}" アニメ化 公式発表 続編'
+              ]""",
+              """    japanese_names = extra_names or [title]
+              japanese_queries = [
+                  f'site:natalie.mu/comic "{name}" アニメ化 OR 続編 OR 第2期'
+                  for name in japanese_names
+              ] + [
+                  f'site:oricon.co.jp "{name}" アニメ化 OR 続編 OR 第2期'
+                  for name in japanese_names
+              ] + [
+                  f'site:dengekionline.com "{name}" アニメ化 OR 続編 OR 第2期'
+                  for name in japanese_names
+              ] + [
+                  f'"{name}" アニメ化 公式発表 続編'
+                  for name in japanese_names
+              ]""",
+              "Japanese alternate-title queries"
+          ) if """    japanese_queries = [
+                  f'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期',
+                  f'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期',
+                  f'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期',
+                  f'"{title}" アニメ化 公式発表 続編'
+              ]""" in bot else bot
+
+          old_filter = """            if title_key in aliases:
+                          relevant = any(
+                              normalize(name) in combined
+                              for name in search_names
+                          )
+                      else:"""
+          new_filter = """            alias_match = any(
+                          len(normalize(name)) >= 4 and normalize(name) in combined
+                          for name in search_names
+                      )
+                      if alias_match:
+                          relevant = True
+                      else:"""
+          if old_filter in bot:
+              bot = bot.replace(old_filter, new_filter, 1)
+          else:
+              old_filter = """            if title_key in aliases:
+                  relevant = any(
+                      normalize(name) in combined
+                      for name in search_names
+                  )
+              else:"""
+              bot = replace_once(bot, old_filter, new_filter, "title relevance filter")
+
+          bot = replace_once(
+              bot,
+              '        "gachiakuta-anime.com",',
+              '        "gachiakuta-anime.com",\n        "spiritcircle.jp",',
+              "official Spirit Circle domain"
+          )
+
+          collector = replace_once(
+              collector,
+              '                    generate_comment(title, draft["description"])',
+              '''                    generate_comment(
+                          title,
+                          draft["description"],
+                          alternate_titles=[
+                              release.get("title_original"),
+                              release.get("title_native")
+                          ]
+                      )''',
+              "collector alternate-title argument"
+          )
 
           bot_path.write_text(bot, encoding="utf-8")
           collector_path.write_text(collector, encoding="utf-8")
-          print("Applied bilingual-title relevance and Spirit Circle official-domain patch")
+          print("Applied bilingual title matching and official Spirit Circle domain")
           PY
           cp /tmp/anixart-source/bot.py app/src/main/python/bot.py
           cp /tmp/anixart-source/collector.py app/src/main/python/collector.py
