@@ -56,6 +56,23 @@ jobs:
                       defs.append(node.name)
               print(f"{name}: imports={sorted(set(imports))}; definitions={sorted(set(defs))}")
           PY
+      - name: Test Gemini REST compatibility layer
+        shell: bash
+        run: |
+          PYTHONPATH=app/src/main/python python - <<'PY'
+          from unittest.mock import patch
+          from google import genai
+          class FakeResponse:
+              status_code = 200
+              text = ''
+              def json(self):
+                  return {'candidates': [{'content': {'parts': [{'text': 'ok'}]}}]}
+          with patch('requests.post', return_value=FakeResponse()) as post:
+              result = genai.Client(api_key='test-key').models.generate_content(model='test-model', contents='ping')
+              assert result.text == 'ok'
+              assert post.call_args.kwargs['params']['key'] == 'test-key'
+          print('Gemini REST shim smoke test passed')
+          PY
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
