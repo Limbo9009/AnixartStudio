@@ -110,3 +110,55 @@ def get_config_json():
 
 def dashboard_json():
     return json.dumps(dashboard(), ensure_ascii=False)
+
+
+def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
+    """Initialize live API clients from secrets supplied by Android at runtime."""
+    import os
+    if not all((gemini_key, anixart_login, anixart_password, langsearch_key)):
+        raise ValueError("Заполните ключи Gemini и LangSearch, логин и пароль Anixart")
+    import bot
+    bot.GEMINI_KEY = str(gemini_key)
+    bot.ANIXART_LOGIN = str(anixart_login)
+    bot.ANIXART_PASSWORD = str(anixart_password)
+    os.environ["LANGSEARCH_API_KEY"] = str(langsearch_key)
+    bot.init_clients()
+    if not getattr(getattr(bot, "anixart", None), "token", None):
+        raise RuntimeError("Anixart не вернул токен авторизации; проверьте логин и пароль")
+    return {"status": "connected", "gemini": True, "langsearch": True, "anixart": True}
+
+
+def collect_once(gemini_key, anixart_login, anixart_password, langsearch_key, max_new=1):
+    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+    import bot
+    import collector
+    count = collector.collect_releases(bot.anixart, max_new=max(1, min(int(max_new), 30)))
+    return {"status": "ok", "added": int(count or 0), "dashboard": dashboard()}
+
+
+def publish_draft(gemini_key, anixart_login, anixart_password, langsearch_key, index):
+    """Publish one explicitly selected catalogue draft; never runs automatically."""
+    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+    import bot
+    import collector
+    drafts = collector.load_json(DRAFTS_FILE)
+    position = int(index)
+    if not isinstance(drafts, list) or position < 0 or position >= len(drafts):
+        raise IndexError("Черновик не найден")
+    draft = drafts[position]
+    if draft.get("status") != "личный каталог":
+        raise ValueError("Публиковать можно только готовые комментарии каталога")
+    if draft.get("published_at"):
+        raise ValueError("Этот комментарий уже опубликован")
+    message = str(draft.get("comment") or "").strip()
+    release_id = int(draft.get("id") or 0)
+    if not message or not release_id:
+        raise ValueError("В черновике отсутствует текст или ID релиза")
+    response = bot.anixart.send_comment(message=message, release_id=release_id)
+    if not isinstance(response, dict) or response.get("code") != 0:
+        raise RuntimeError("Anixart не подтвердил публикацию: " + str(response)[:300])
+    from datetime import datetime
+    draft["published_at"] = datetime.now().astimezone().isoformat()
+    draft["status"] = "опубликован"
+    collector.save_json(DRAFTS_FILE, drafts)
+    return {"status": "published", "release_id": release_id, "dashboard": dashboard()}
