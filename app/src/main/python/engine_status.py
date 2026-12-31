@@ -9,7 +9,7 @@ def health_check():
     checks = {}
     errors = {}
 
-    for name in ("requests", "anixart", "bot", "collector", "auto_collect"):
+    for name in ("requests", "google.genai", "anixart", "bot", "collector", "auto_collect"):
         try:
             importlib.import_module(name)
             checks[name] = True
@@ -18,6 +18,14 @@ def health_check():
             errors[name] = type(exc).__name__ + ": " + str(exc)[:240]
 
     api_methods = {}
+    if checks.get("google.genai"):
+        try:
+            gemini = importlib.import_module("google.genai")
+            client = getattr(gemini, "Client", None)
+            api_methods["gemini_client"] = bool(client and callable(client))
+        except Exception as exc:
+            errors["gemini_api"] = type(exc).__name__ + ": " + str(exc)[:240]
+
     if checks.get("anixart"):
         try:
             module = importlib.import_module("anixart")
@@ -47,5 +55,5 @@ def health_check():
         "missing": missing,
         "missing_methods": missing_methods,
         "errors": errors,
-        "note": "Offline diagnostics only; no login, collection, or publication is started."
+        "note": "Offline diagnostics only; no login, collection, network request, or publication is started."
     }, ensure_ascii=False)
