@@ -88,7 +88,21 @@ object PythonEngine {
             ).toString()
         }
     }
+    fun runScheduledCycle(context: Context, credentials: Map<String, String>, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module ->
+            module.callAttr("scheduled_cycle", credentials["gemini"] ?: "", credentials["anixart_login"] ?: "", credentials["anixart_password"] ?: "", credentials["langsearch"] ?: "").toString()
+        }
+    }
+
+    fun getConfig(context: Context, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module -> module.callAttr("get_config_json").toString() }
+    }
+
+    fun updateConfig(context: Context, json: String, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module -> module.callAttr("update_config_json", json).toString() }
+    }
 }
+
 
 
 
