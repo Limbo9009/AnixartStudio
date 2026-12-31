@@ -308,10 +308,20 @@ class MainActivity : AppCompatActivity() {
 
         sectionTitle(content, "ОБЗОР")
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        stats.addView(statCard("📝", "0", "Черновики"), LinearLayout.LayoutParams(0, dp(112), 1f).apply { rightMargin = dp(5) })
-        stats.addView(statCard("🎬", "0", "Найдено"), LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
-        stats.addView(statCard("⚠️", "0", "Ошибки"), LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(5) })
+        val draftsStat = statCard("📝", "0", "Черновики")
+        val foundStat = statCard("🎬", "0", "Обработано")
+        val errorsStat = statCard("⚠️", "0", "Ошибки")
+        stats.addView(draftsStat, LinearLayout.LayoutParams(0, dp(112), 1f).apply { rightMargin = dp(5) })
+        stats.addView(foundStat, LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
+        stats.addView(errorsStat, LinearLayout.LayoutParams(0, dp(112), 1f).apply { leftMargin = dp(5) })
         content.addView(stats)
+        PythonEngine.getDashboard(this) { raw ->
+            try {
+                val data = org.json.JSONObject(raw)
+                updateStatCard(draftsStat, data.optInt("draft_count", 0).toString())
+                updateStatCard(foundStat, data.optInt("history_count", 0).toString())
+            } catch (_: Exception) { }
+        }
 
         sectionTitle(content, "БЫСТРЫЙ ДОСТУП")
         content.addView(quickRow("📝", "Черновики", "Созданные комментарии") { renderPage(1) },
@@ -538,6 +548,11 @@ class MainActivity : AppCompatActivity() {
         row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(label("›", 24f, muted))
         return row
+    }
+
+    private fun updateStatCard(view: View, value: String) {
+        val container = view as? LinearLayout ?: return
+        (container.getChildAt(1) as? TextView)?.text = value
     }
 
     private fun statCard(emoji: String, value: String, caption: String): View {
