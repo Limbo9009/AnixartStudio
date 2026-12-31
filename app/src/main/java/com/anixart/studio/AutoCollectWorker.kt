@@ -18,7 +18,7 @@ class AutoCollectWorker(context: Context, params: WorkerParameters) : Worker(con
             response = it
             latch.countDown()
         }
-        if (!latch.await(4, TimeUnit.MINUTES)) return Result.retry()
+        if (!latch.await(8, TimeUnit.MINUTES)) return Result.retry()
         if (response.startsWith("Ошибка:")) return Result.retry()
         return Result.success()
     }
