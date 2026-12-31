@@ -4,7 +4,7 @@ This avoids pydantic/native extensions which cannot be built by Chaquopy.
 Only the Client.models.generate_content call used by Anixart Studio is exposed.
 """
 import requests
-from . import errors
+
 
 
 def _json_value(value):
@@ -18,6 +18,39 @@ def _json_value(value):
         return {key: _json_value(item) for key, item in value.__dict__.items() if not key.startswith("_")}
     return str(value)
 
+
+
+class APIError(RuntimeError):
+    def __init__(self, message, code=None, response=None):
+        super().__init__(message)
+        self.code = code
+        self.response = response
+
+class ClientError(APIError):
+    pass
+
+class ServerError(APIError):
+    pass
+
+class GenerateContentConfig:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+class SafetySetting:
+    def __init__(self, **kwargs):
+        self.__dict__.update(kwargs)
+
+class _Types:
+    GenerateContentConfig = GenerateContentConfig
+    SafetySetting = SafetySetting
+
+class _Errors:
+    APIError = APIError
+    ClientError = ClientError
+    ServerError = ServerError
+
+types = _Types()
+errors = _Errors()
 
 class _Response:
     def __init__(self, payload):
