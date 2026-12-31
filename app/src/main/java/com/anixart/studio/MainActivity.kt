@@ -318,6 +318,23 @@ class MainActivity : AppCompatActivity() {
                         val body = label(pretty, 12f, Color.WHITE).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
                         val entry = card()
                         entry.addView(body)
+                        if (kind == "drafts" && item is org.json.JSONObject &&
+                            item.optString("status") == "личный каталог" && item.optString("published_at").isBlank()) {
+                            entry.addView(actionButton("Опубликовать этот комментарий", Color.rgb(115, 63, 160)) {
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Подтвердить публикацию")
+                                    .setMessage("Комментарий будет отправлен в Anixart. Продолжить?")
+                                    .setNegativeButton("Отмена", null)
+                                    .setPositiveButton("Опубликовать") { _, _ ->
+                                        val credentials = CredentialStore.load(this@MainActivity)
+                                        PythonEngine.publishDraft(this@MainActivity, credentials, index) { result ->
+                                            showDiagnostics(result)
+                                            renderPage(1)
+                                        }
+                                        Toast.makeText(this@MainActivity, "Отправляю комментарий…", Toast.LENGTH_SHORT).show()
+                                    }.show()
+                            }, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(12) })
+                        }
                         content.addView(entry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
                     }
                 }
