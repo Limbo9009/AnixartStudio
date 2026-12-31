@@ -301,7 +301,10 @@ class MainActivity : AppCompatActivity() {
             }
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
         controls.addView(actionButton("■  Стоп", Color.rgb(76, 57, 98)) {
-            Toast.makeText(this, "Фоновый движок пока не запущен", Toast.LENGTH_SHORT).show()
+            PythonEngine.updateConfig(this, org.json.JSONObject().put("auto_collect_enabled", false).toString()) { result ->
+                AutoCollectScheduler.stop(this)
+                showDiagnostics(result)
+            }
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(6) })
         statusCard.addView(controls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         content.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(22) })
