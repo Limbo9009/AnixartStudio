@@ -59,6 +59,7 @@ jobs:
       - name: Test Gemini REST compatibility layer
         shell: bash
         run: |
+          python -m pip install requests
           PYTHONPATH=app/src/main/python python - <<'PY'
           from unittest.mock import patch
           from google import genai
