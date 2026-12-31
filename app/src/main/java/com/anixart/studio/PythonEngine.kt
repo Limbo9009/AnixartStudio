@@ -94,6 +94,10 @@ object PythonEngine {
         }
     }
 
+    fun getDashboard(context: Context, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module -> module.callAttr("dashboard_json").toString() }
+    }
+
     fun getConfig(context: Context, onResult: (String) -> Unit) {
         executeRuntime(context, onResult) { module -> module.callAttr("get_config_json").toString() }
     }
