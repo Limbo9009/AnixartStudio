@@ -76,6 +76,19 @@ object PythonEngine {
             mainHandler.post { onResult(result) }
         }
     }
+    fun publishDraft(context: Context, credentials: Map<String, String>, index: Int, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module ->
+            module.callAttr(
+                "publish_draft",
+                credentials["gemini"] ?: "",
+                credentials["anixart_login"] ?: "",
+                credentials["anixart_password"] ?: "",
+                credentials["langsearch"] ?: "",
+                index
+            ).toString()
+        }
+    }
 }
+
 
 
