@@ -131,10 +131,108 @@ def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
     return json.dumps({"status": "connected", "gemini": True, "langsearch": True, "anixart": True}, ensure_ascii=False)
 
 
+
+PROFILE_COMMENT_CACHE_FILE = os.path.join(APP_DIR, "profile_comment_cache.json")
+
+
+def _profile_comment_release_id(comment):
+    """Extract the release ID from one entry returned by Anixart profile comments."""
+    if not isinstance(comment, dict):
+        return None
+    for key in ("releaseId", "release_id", "releaseID", "animeId", "anime_id"):
+        value = comment.get(key)
+        if value is not None and str(value).isdigit():
+            return str(int(value))
+    for key in ("release", "releaseInfo", "release_info", "anime"):
+        nested = comment.get(key)
+        if isinstance(nested, dict):
+            value = nested.get("id") or nested.get("releaseId") or nested.get("release_id")
+            if value is not None and str(value).isdigit():
+                return str(int(value))
+        elif nested is not None and str(nested).isdigit():
+            return str(int(nested))
+    return None
+
+
+def _get_profile_commented_release_ids(anixart, force_refresh=False):
+    """Read the authenticated user's Anixart comment history, not just local files."""
+    user_id = getattr(anixart, "user_id", None)
+    if not user_id:
+        raise RuntimeError("Anixart не сообщил ID авторизованного профиля; проверка повторов невозможна")
+    cached = _read(PROFILE_COMMENT_CACHE_FILE, {})
+    if not force_refresh and isinstance(cached, dict) and str(cached.get("user_id")) == str(user_id):
+        try:
+            age = datetime.now().astimezone() - datetime.fromisoformat(cached.get("checked_at", ""))
+            if age.total_seconds() < 600:
+                return {str(value) for value in cached.get("release_ids", [])}
+        except (TypeError, ValueError):
+            pass
+
+    if not callable(getattr(anixart, "get_user_comments", None)):
+        raise RuntimeError("В библиотеке Anixart отсутствует get_user_comments; безопасная проверка повторов невозможна")
+
+    release_ids = set()
+    seen_pages = set()
+    for page in range(1000):
+        response = anixart.get_user_comments(user_id=int(user_id), page=page)
+        if not isinstance(response, dict) or response.get("code", 0) not in (0, None):
+            raise RuntimeError("Не удалось прочитать комментарии профиля Anixart: " + str(response)[:250])
+        content = response.get("content")
+        if content is None:
+            content = response.get("comments")
+        if not isinstance(content, list):
+            raise RuntimeError("Anixart вернул неизвестный формат истории комментариев профиля")
+        if not content:
+            break
+        signature = tuple(str(item.get("id", "")) for item in content if isinstance(item, dict))
+        if signature and signature in seen_pages:
+            break
+        if signature:
+            seen_pages.add(signature)
+        page_ids = {rid for rid in (_profile_comment_release_id(item) for item in content) if rid}
+        if not page_ids and content:
+            raise RuntimeError("Не удалось определить ID релизов в комментариях профиля; публикация остановлена для защиты от дублей")
+        release_ids.update(page_ids)
+    else:
+        raise RuntimeError("Слишком много страниц комментариев профиля; проверка не завершена")
+
+    _write(PROFILE_COMMENT_CACHE_FILE, {
+        "user_id": str(user_id),
+        "checked_at": datetime.now().astimezone().isoformat(),
+        "release_ids": sorted(release_ids, key=lambda value: int(value)),
+    })
+    return release_ids
+
+
+def _sync_profile_comments_to_history(anixart, history_path, force_refresh=False):
+    """Merge server-side commented releases into collector history as a durable guard."""
+    import collector
+    profile_ids = _get_profile_commented_release_ids(anixart, force_refresh=force_refresh)
+    history = collector.load_json(history_path)
+    known = {str(item.get("id")) for item in history if isinstance(item, dict)}
+    changed = False
+    for release_id in sorted(profile_ids - known, key=lambda value: int(value)):
+        history.append({
+            "id": int(release_id),
+            "source": "anixart_profile_comments",
+            "profile_checked_at": datetime.now().astimezone().isoformat(),
+        })
+        changed = True
+    if changed:
+        collector.save_json(history_path, history)
+    return profile_ids
+
+
+def _assert_not_commented_in_profile(anixart, release_id):
+    profile_ids = _get_profile_commented_release_ids(anixart, force_refresh=True)
+    if str(int(release_id)) in profile_ids:
+        raise ValueError("В профиле Anixart уже есть комментарий под этим тайтлом; повторная публикация отменена")
+
 def collect_once(gemini_key, anixart_login, anixart_password, langsearch_key, max_new=1):
     configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
     import bot
     import collector
+    _sync_profile_comments_to_history(bot.anixart, collector.HISTORY_FILE)
     count = collector.collect_releases(bot.anixart, max_new=max(1, min(int(max_new), 30)))
     return json.dumps({"status": "ok", "added": int(count or 0), "dashboard": dashboard()}, ensure_ascii=False)
 
@@ -157,6 +255,7 @@ def publish_draft(gemini_key, anixart_login, anixart_password, langsearch_key, i
     release_id = int(draft.get("id") or 0)
     if not message or not release_id:
         raise ValueError("В черновике отсутствует текст или ID релиза")
+    _assert_not_commented_in_profile(bot.anixart, release_id)
     _assert_publish_allowed(drafts)
     response = bot.anixart.send_comment(message=message, release_id=release_id)
     if not isinstance(response, dict) or response.get("code") != 0:
@@ -315,6 +414,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
     state_today = _get_schedule_state(config, now)
     target = int(state_today.get("target", config["daily_target"]))
     import collector
+    _sync_profile_comments_to_history(bot.anixart, collector.HISTORY_FILE)
     drafts = collector.load_json(DRAFTS_FILE)
     today = date.today().isoformat()
     count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") == "личный каталог")
@@ -336,6 +436,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
             if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("published_at"):
                 continue
             try:
+                _assert_not_commented_in_profile(bot.anixart, int(item.get("id") or 0))
                 _assert_publish_allowed(drafts)
             except ValueError:
                 break
@@ -429,6 +530,7 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
     try:
         collector.DRAFTS_FILE = TEST_DRAFTS_FILE
         collector.HISTORY_FILE = TEST_HISTORY_FILE
+        _sync_profile_comments_to_history(bot.anixart, TEST_HISTORY_FILE)
         before = collector.load_json(TEST_DRAFTS_FILE)
         before_ids = {str(item.get("id")) for item in before if isinstance(item, dict)}
         added = collector.collect_releases(bot.anixart, max_new=1)
@@ -462,6 +564,7 @@ def publish_test_comment(gemini_key, anixart_login, anixart_password, langsearch
         raise ValueError("Тестовый комментарий уже опубликован")
     if not getattr(bot, "anixart", None):
         raise RuntimeError("Сессия Anixart не инициализирована; откройте тестовый раздел и подключите аккаунт заново")
+    _assert_not_commented_in_profile(bot.anixart, int(item.get("id") or 0))
     response = bot.anixart.send_comment(message=str(item.get("comment") or ""), release_id=int(item.get("id") or 0))
     if not isinstance(response, dict) or response.get("code") != 0:
         raise RuntimeError("Anixart не подтвердил публикацию: " + str(response)[:300])
