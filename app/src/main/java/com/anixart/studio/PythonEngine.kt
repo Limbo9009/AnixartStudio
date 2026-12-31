@@ -40,5 +40,42 @@ object PythonEngine {
             mainHandler.post { onResult(result) }
         }
     }
+    fun connect(context: Context, credentials: Map<String, String>, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module ->
+            module.callAttr(
+                "configure_bot",
+                credentials["gemini"] ?: "",
+                credentials["anixart_login"] ?: "",
+                credentials["anixart_password"] ?: "",
+                credentials["langsearch"] ?: ""
+            ).toString()
+        }
+    }
+
+    fun collectOnce(context: Context, credentials: Map<String, String>, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module ->
+            module.callAttr(
+                "collect_once",
+                credentials["gemini"] ?: "",
+                credentials["anixart_login"] ?: "",
+                credentials["anixart_password"] ?: "",
+                credentials["langsearch"] ?: "",
+                1
+            ).toString()
+        }
+    }
+
+    private fun executeRuntime(context: Context, onResult: (String) -> Unit, action: (com.chaquo.python.PyObject) -> String) {
+        executor.execute {
+            val result = try {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+                action(Python.getInstance().getModule("studio_runtime"))
+            } catch (error: Exception) {
+                "Ошибка: ${error.javaClass.simpleName}: ${error.message ?: "без подробностей"}"
+            }
+            mainHandler.post { onResult(result) }
+        }
+    }
 }
+
 
