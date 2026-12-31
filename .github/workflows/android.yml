@@ -46,7 +46,7 @@ jobs:
               bot,
               "def generate_comment(title, description):",
               "def generate_comment(title, description, alternate_titles=None):",
-              "generate_comment signature"
+              "function signature"
           )
           bot = replace_once(
               bot,
@@ -58,85 +58,38 @@ jobs:
           search_names = list(dict.fromkeys(
               aliases.get(title_key, [title]) + extra_names
           ))""",
-              "alternate title list"
+              "alternate title collection"
           )
           bot = replace_once(
               bot,
-              """        queries = [
-                      f'"{title}" "{title}"',
-              ]""",
-              """        queries = [
-                      f'"{title}" официальный анонс продолжения новый сезон',
-                      f'"{title}" первоисточник манга манхва ранобэ глава',
-                      f'"{title}" anime sequel next season official announcement source',
-                      *[f'"{name}" anime official announcement sequel season' for name in extra_names]
-                  ]""",
-              "default search queries"
-          ) if """        queries = [
-                      f'"{title}" "{title}"',
-              ]""" in bot else bot
-
+              """            f'"{title}" anime sequel next season official announcement source'""",
+              """            f'"{title}" anime sequel next season official announcement source',
+                      *[f'"{name}" anime official announcement sequel season' for name in extra_names]""",
+              "alternate-title search query"
+          )
           bot = replace_once(
               bot,
-              """    japanese_queries = [
-                  f'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期',
-                  f'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期',
-                  f'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期',
-                  f'"{title}" アニメ化 公式発表 続編'
-              ]""",
-              """    japanese_names = extra_names or [title]
-              japanese_queries = [
-                  f'site:natalie.mu/comic "{name}" アニメ化 OR 続編 OR 第2期'
-                  for name in japanese_names
-              ] + [
-                  f'site:oricon.co.jp "{name}" アニメ化 OR 続編 OR 第2期'
-                  for name in japanese_names
-              ] + [
-                  f'site:dengekionline.com "{name}" アニメ化 OR 続編 OR 第2期'
-                  for name in japanese_names
-              ] + [
-                  f'"{name}" アニメ化 公式発表 続編'
-                  for name in japanese_names
-              ]""",
-              "Japanese alternate-title queries"
-          ) if """    japanese_queries = [
-                  f'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期',
-                  f'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期',
-                  f'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期',
-                  f'"{title}" アニメ化 公式発表 続編'
-              ]""" in bot else bot
-
-          old_filter = """            if title_key in aliases:
+              """            if title_key in aliases:
                           relevant = any(
                               normalize(name) in combined
                               for name in search_names
                           )
-                      else:"""
-          new_filter = """            alias_match = any(
+                      else:""",
+              """            alias_match = any(
                           len(normalize(name)) >= 4 and normalize(name) in combined
                           for name in search_names
                       )
                       if alias_match:
                           relevant = True
-                      else:"""
-          if old_filter in bot:
-              bot = bot.replace(old_filter, new_filter, 1)
-          else:
-              old_filter = """            if title_key in aliases:
-                  relevant = any(
-                      normalize(name) in combined
-                      for name in search_names
-                  )
-              else:"""
-              bot = replace_once(bot, old_filter, new_filter, "title relevance filter")
-
+                      else:""",
+              "source title matching"
+          )
           bot = replace_once(
               bot,
               '        "gachiakuta-anime.com",',
               '        "gachiakuta-anime.com",\n        "spiritcircle.jp",',
-              "official Spirit Circle domain"
+              "official domain allowlist"
           )
-
           collector = replace_once(
               collector,
               '                    generate_comment(title, draft["description"])',
@@ -148,7 +101,7 @@ jobs:
                               release.get("title_native")
                           ]
                       )''',
-              "collector alternate-title argument"
+              "collector alternate titles"
           )
 
           bot_path.write_text(bot, encoding="utf-8")
