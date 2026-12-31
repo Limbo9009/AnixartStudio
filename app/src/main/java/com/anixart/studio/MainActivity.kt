@@ -15,6 +15,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.LinearLayout
+import android.widget.EditText
+import android.text.InputType
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -188,6 +190,53 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Закрыть", null).show()
     }
 
+    private fun showCredentialsDialog() {
+        val saved = CredentialStore.load(this)
+        fun field(hint: String, key: String, secret: Boolean): EditText = EditText(this).apply {
+            this.hint = hint
+            setSingleLine(true)
+            inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_CLASS_TEXT
+            setText(saved[key] ?: "")
+            setTextColor(Color.WHITE)
+            setHintTextColor(muted)
+        }
+        val gemini = field("Ключ Gemini", "gemini", true)
+        val login = field("Логин Anixart", "anixart_login", false)
+        val password = field("Пароль Anixart", "anixart_password", true)
+        val langsearch = field("Ключ LangSearch", "langsearch", true)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            listOf(gemini, login, password, langsearch).forEach { addView(it, LinearLayout.LayoutParams(-1, dp(54))) }
+        }
+        val scroll = ScrollView(this).apply { addView(form) }
+        val dialog = AlertDialog.Builder(this).setTitle("Подключения API")
+            .setMessage("Данные шифруются Android Keystore и не попадают в резервные копии.")
+            .setView(scroll).setPositiveButton("Сохранить", null)
+            .setNeutralButton("Проверить подключение", null)
+            .setNegativeButton("Очистить ключи", null).create()
+        dialog.setOnShowListener {
+            fun values() = mapOf("gemini" to gemini.text.toString().trim(), "anixart_login" to login.text.toString().trim(), "anixart_password" to password.text.toString(), "langsearch" to langsearch.text.toString().trim())
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                CredentialStore.save(this, values())
+                Toast.makeText(this, "Ключи сохранены в защищённом хранилище", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val credentials = values()
+                CredentialStore.save(this, credentials)
+                PythonEngine.connect(this, credentials) { result -> if (!isFinishing && !isDestroyed) showDiagnostics(result) }
+                Toast.makeText(this, "Проверяю подключение…", Toast.LENGTH_SHORT).show()
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                CredentialStore.clear(this)
+                Toast.makeText(this, "Сохранённые ключи очищены", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
     private fun buildHome(content: LinearLayout) {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val brand = label("ANIXART\nSTUDIO", 18f, Color.WHITE).apply {
@@ -220,10 +269,13 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        controls.addView(actionButton("▶  Проверить Python", purple) {
-            Toast.makeText(this, "Запускаю Python…", Toast.LENGTH_SHORT).show()
-            PythonEngine.check(this) { result ->
-                showDiagnostics(result)
+        controls.addView(actionButton("▶  Собрать черновик", purple) {
+            val credentials = CredentialStore.load(this)
+            if (listOf("gemini", "anixart_login", "anixart_password", "langsearch").any { credentials[it].isNullOrBlank() }) {
+                showCredentialsDialog()
+            } else {
+                Toast.makeText(this, "Запускаю сбор в черновики…", Toast.LENGTH_SHORT).show()
+                PythonEngine.collectOnce(this, credentials) { result -> showDiagnostics(result) }
             }
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
         controls.addView(actionButton("■  Стоп", Color.rgb(76, 57, 98)) {
@@ -307,7 +359,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun settingsRow(parent: LinearLayout, emoji: String, title: String, subtitle: String) {
         parent.addView(quickRow(emoji, title, subtitle) {
-            Toast.makeText(this, "Этот раздел появится после подключения логики приложения", Toast.LENGTH_SHORT).show()
+            if (title == "Подключения") showCredentialsDialog()
+            else Toast.makeText(this, "Этот параметр пока не подключён", Toast.LENGTH_SHORT).show()
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
