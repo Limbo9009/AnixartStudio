@@ -14,6 +14,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up host Python 3.11 for Chaquopy
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Prepare embedded Python sources
         shell: bash
         run: |
@@ -28,7 +32,7 @@ jobs:
           cp /tmp/anixart-source/collector.py app/src/main/python/collector.py
           cp /tmp/anixart-source/auto_collect.py app/src/main/python/auto_collect.py
           cp /tmp/anixart-source/anixart.py/src/anixart.py app/src/main/python/anixart.py
-          python3 -m py_compile app/src/main/python/*.py
+          python -m py_compile app/src/main/python/*.py
           echo "Embedded Python source files prepared:"
           ls -l app/src/main/python
       - name: Set up JDK 17
