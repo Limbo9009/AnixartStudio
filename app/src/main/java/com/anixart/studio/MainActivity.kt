@@ -149,8 +149,8 @@ class MainActivity : AppCompatActivity() {
         }
         when (index) {
             0 -> buildHome(content)
-            1 -> buildEmptyPage(content, "Черновики", "📝", "Здесь будут храниться подготовленные комментарии.", "Пока нет черновиков")
-            2 -> buildEmptyPage(content, "История", "🕘", "Здесь появятся результаты запусков и последние действия.", "История пока пуста")
+            1 -> buildDataPage(content, "Черновики", "drafts")
+            2 -> buildDataPage(content, "История", "history")
             3 -> buildSettings(content)
         }
         scroll.addView(content)
@@ -247,6 +247,35 @@ class MainActivity : AppCompatActivity() {
         content.addView(quickRow("⚙️", "Настройки", "Расписание и параметры") { renderPage(3) })
     }
 
+    private fun buildDataPage(content: LinearLayout, title: String, kind: String) {
+        pageHeader(content, title)
+        val loading = label("Загружаю данные…", 14f, muted)
+        content.addView(loading, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+        PythonEngine.loadData(this, kind) { raw ->
+            if (isFinishing || isDestroyed) return@loadData
+            content.removeView(loading)
+            try {
+                val array = org.json.JSONArray(raw)
+                if (array.length() == 0) {
+                    val emptyText = if (kind == "drafts") "Черновиков пока нет" else "История пока пуста"
+                    content.addView(label(emptyText, 15f, muted), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+                } else {
+                    for (index in 0 until array.length()) {
+                        val item = array.opt(index)
+                        val pretty = if (item is org.json.JSONObject) item.toString(2) else item.toString()
+                        val body = label(pretty, 12f, Color.WHITE).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
+                        val entry = card()
+                        entry.addView(body)
+                        content.addView(entry, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+                    }
+                }
+            } catch (error: Exception) {
+                val message = "Не удалось прочитать данные: " + (error.message ?: "ошибка") + "\n\n" + raw
+                val body = label(message, 12f, Color.WHITE).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
+                content.addView(card().apply { addView(body) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }
+        }
+    }
     private fun buildEmptyPage(content: LinearLayout, title: String, emoji: String, description: String, empty: String) {
         pageHeader(content, title)
         val box = card().apply {
