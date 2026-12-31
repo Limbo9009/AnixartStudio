@@ -435,8 +435,10 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         settingsRow(content, "🕒", "Расписание", "Время и интервалы сбора")
         settingsRow(content, "🗓️", "План на сегодня", "Точное время плановых запусков и число комментариев")
-        settingsRow(content, "🎯", "Количество на день", "Случайное число комментариев в заданном диапазоне")
-        settingsRow(content, "🧪", "Тестовый комментарий", "Сгенерировать пример или запланировать публикацию")
+        content.addView(quickRow("🎯", "Количество на день", "Настроить минимум и максимум комментариев") { showDailyLimitDialog() },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        content.addView(quickRow("🧪", "Тестовый комментарий", "Сгенерировать пример или запланировать публикацию") { showTestCommentDialog() },
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
         settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
         settingsRow(content, "🔌", "Подключения", "Ключи API и проверка входа")
