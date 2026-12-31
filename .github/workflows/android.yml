@@ -103,6 +103,16 @@ jobs:
           assert config['auto_collect_enabled'] is False
           assert config['auto_publish_enabled'] is False
           assert json.loads(studio_runtime.scheduled_cycle('', '', '', ''))['status'] == 'disabled'
+          expanded = studio_runtime.update_config({'daily_target': 999, 'daily_limit': 999})
+          assert expanded['daily_target'] == 999 and expanded['daily_limit'] == 999
+          plan = json.loads(studio_runtime.get_schedule_plan_json())
+          assert plan['target'] == 999 and plan['planned_count'] <= 999
+          try:
+              studio_runtime.update_config({'daily_target': 1000})
+              raise AssertionError('Daily target above 999 must be rejected')
+          except ValueError:
+              pass
+          studio_runtime.update_config({'daily_target': 25, 'daily_limit': 30})
           try:
               studio_runtime.update_config({'auto_publish_enabled': True})
               raise AssertionError('Publishing must require explicit auto-collection enablement')
