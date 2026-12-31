@@ -1,0 +1,75 @@
+"""Small google-genai-compatible surface implemented with requests.
+
+This avoids pydantic/native extensions which cannot be built by Chaquopy.
+Only the Client.models.generate_content call used by Anixart Studio is exposed.
+"""
+import requests
+
+
+class _Response:
+    def __init__(self, payload):
+        self._payload = payload
+        self.text = self._extract_text(payload)
+
+    @staticmethod
+    def _extract_text(payload):
+        candidates = payload.get("candidates") or []
+        if not candidates:
+            feedback = payload.get("promptFeedback") or {}
+            reason = feedback.get("blockReason") or "No candidates returned"
+            raise RuntimeError("Gemini returned no content: " + str(reason))
+        parts = ((candidates[0].get("content") or {}).get("parts") or [])
+        text = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
+        if not text.strip():
+            raise RuntimeError("Gemini response contained no text")
+        return text
+
+
+class _Models:
+    def __init__(self, api_key):
+        self.api_key = api_key
+
+    def generate_content(self, *, model, contents, config=None, **kwargs):
+        if not self.api_key:
+            raise RuntimeError("Gemini API key is not configured")
+        body = {"contents": []}
+        if isinstance(contents, str):
+            body["contents"] = [{"role": "user", "parts": [{"text": contents}]}]
+        elif isinstance(contents, list):
+            body["contents"] = contents
+        else:
+            body["contents"] = [{"role": "user", "parts": [{"text": str(contents)}]}]
+        if config is not None:
+            cfg = config if isinstance(config, dict) else getattr(config, "__dict__", {})
+            mapping = {
+                "temperature": "temperature",
+                "top_p": "topP",
+                "top_k": "topK",
+                "max_output_tokens": "maxOutputTokens",
+                "response_mime_type": "responseMimeType",
+                "system_instruction": "systemInstruction",
+                "safety_settings": "safetySettings",
+            }
+            generation = {}
+            for source, target in mapping.items():
+                value = cfg.get(source) if isinstance(cfg, dict) else None
+                if value is not None:
+                    generation[target] = value
+            if generation:
+                body["generationConfig"] = generation
+        url = "https://generativelanguage.googleapis.com/v1beta/models/{0}:generateContent".format(model)
+        response = requests.post(
+            url,
+            params={"key": self.api_key},
+            json=body,
+            timeout=60,
+        )
+        if response.status_code >= 400:
+            detail = response.text[:500]
+            raise RuntimeError("Gemini HTTP {0}: {1}".format(response.status_code, detail))
+        return _Response(response.json())
+
+
+class Client:
+    def __init__(self, *, api_key=None, **kwargs):
+        self.models = _Models(api_key or "")
