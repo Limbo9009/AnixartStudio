@@ -98,6 +98,10 @@ object PythonEngine {
         executeRuntime(context, onResult) { module -> module.callAttr("dashboard_json").toString() }
     }
 
+    fun getSchedulePlan(context: Context, onResult: (String) -> Unit) {
+        executeRuntime(context, onResult) { module -> module.callAttr("get_schedule_plan_json").toString() }
+    }
+
     fun getConfig(context: Context, onResult: (String) -> Unit) {
         executeRuntime(context, onResult) { module -> module.callAttr("get_config_json").toString() }
     }
