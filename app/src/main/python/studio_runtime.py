@@ -251,3 +251,35 @@ def _assert_publish_allowed(drafts):
 
 def _record_publish(timestamp):
     _write(PUBLISH_STATE_FILE, {"last_published_at": timestamp})
+
+
+def test_connections(gemini_key, anixart_login, anixart_password, langsearch_key):
+    """Explicit user-triggered, minimal live check of all three providers."""
+    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+    import bot
+    import requests
+    results = {"anixart": "ok"}
+    try:
+        from google.genai import types
+        answer = bot.gemini.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents="Ответь одним словом: OK",
+            config=types.GenerateContentConfig(max_output_tokens=8),
+        )
+        results["gemini"] = "ok" if str(getattr(answer, "text", "")).strip() else "empty_response"
+    except Exception as exc:
+        results["gemini"] = type(exc).__name__ + ": " + str(exc)[:180]
+    try:
+        response = requests.post(
+            "https://api.langsearch.com/v1/web-search",
+            headers={"Authorization": "Bearer " + str(langsearch_key), "Content-Type": "application/json"},
+            json={"query": "anime official news", "count": 1, "contents": {"text": False}, "freshness": "noLimit"},
+            timeout=25,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError("HTTP " + str(response.status_code) + ": " + response.text[:160])
+        results["langsearch"] = "ok"
+    except Exception as exc:
+        results["langsearch"] = type(exc).__name__ + ": " + str(exc)[:180]
+    results["status"] = "ok" if all(results.get(key) == "ok" for key in ("anixart", "gemini", "langsearch")) else "incomplete"
+    return json.dumps(results, ensure_ascii=False)
