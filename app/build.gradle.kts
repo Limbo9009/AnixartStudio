@@ -34,7 +34,10 @@ chaquopy {
         version = "3.11"
         pip {
             install("requests==2.32.3")
-            install("google-genai")
+            install("google-genai==3.12.0")
+            install("pydantic==2.12.5")
+            install("idna==3.10")
+            install("urllib3==2.3.0")
         }
     }
 }
