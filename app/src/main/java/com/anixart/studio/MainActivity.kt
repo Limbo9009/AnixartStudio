@@ -512,6 +512,19 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Сгенерировать") { _, _ ->
                 Toast.makeText(this, "Выбираю релиз и генерирую комментарий…", Toast.LENGTH_LONG).show()
                 PythonEngine.generateTestComment(this, credentials) { raw ->
+                    if (!raw.trimStart().startsWith("{")) {
+                        val networkError = raw.contains("ConnectionError", true) ||
+                            raw.contains("NameResolutionError", true) ||
+                            raw.contains("Failed to resolve", true) ||
+                            raw.contains("UnknownHostException", true)
+                        AlertDialog.Builder(this).setTitle(
+                            if (networkError) "Нет соединения с Anixart" else "Ошибка генерации"
+                        ).setMessage(
+                            if (networkError) "Не удалось подключиться к api.anixart.tv. Проверь интернет или DNS и повтори попытку. Тайтлы не считаются обработанными.\\n\\n$raw"
+                            else raw
+                        ).setPositiveButton("Закрыть", null).show()
+                        return@generateTestComment
+                    }
                     try {
                         val result = org.json.JSONObject(raw)
                         if (result.optString("status") != "ok") {
