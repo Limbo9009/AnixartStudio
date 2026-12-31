@@ -43,7 +43,7 @@ object PythonEngine {
     fun connect(context: Context, credentials: Map<String, String>, onResult: (String) -> Unit) {
         executeRuntime(context, onResult) { module ->
             module.callAttr(
-                "configure_bot",
+                "test_connections",
                 credentials["gemini"] ?: "",
                 credentials["anixart_login"] ?: "",
                 credentials["anixart_password"] ?: "",
