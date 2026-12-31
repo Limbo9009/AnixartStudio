@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         selected = index
         pageHost.removeAllViews()
         val scroll = ScrollView(this).apply {
-            isFillViewport = true
+            setFillViewport(true)
             clipToPadding = false
             overScrollMode = View.OVER_SCROLL_NEVER
         }
