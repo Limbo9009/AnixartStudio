@@ -125,7 +125,7 @@ def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
     bot.init_clients()
     if not getattr(getattr(bot, "anixart", None), "token", None):
         raise RuntimeError("Anixart не вернул токен авторизации; проверьте логин и пароль")
-    return {"status": "connected", "gemini": True, "langsearch": True, "anixart": True}
+    return json.dumps({"status": "connected", "gemini": True, "langsearch": True, "anixart": True}, ensure_ascii=False)
 
 
 def collect_once(gemini_key, anixart_login, anixart_password, langsearch_key, max_new=1):
@@ -133,7 +133,7 @@ def collect_once(gemini_key, anixart_login, anixart_password, langsearch_key, ma
     import bot
     import collector
     count = collector.collect_releases(bot.anixart, max_new=max(1, min(int(max_new), 30)))
-    return {"status": "ok", "added": int(count or 0), "dashboard": dashboard()}
+    return json.dumps({"status": "ok", "added": int(count or 0), "dashboard": dashboard()}, ensure_ascii=False)
 
 
 def publish_draft(gemini_key, anixart_login, anixart_password, langsearch_key, index):
@@ -161,7 +161,7 @@ def publish_draft(gemini_key, anixart_login, anixart_password, langsearch_key, i
     draft["published_at"] = datetime.now().astimezone().isoformat()
     draft["status"] = "личный каталог"
     collector.save_json(DRAFTS_FILE, drafts)
-    return {"status": "published", "release_id": release_id, "dashboard": dashboard()}
+    return json.dumps({"status": "published", "release_id": release_id, "dashboard": dashboard()}, ensure_ascii=False)
 
 
 def update_config_json(raw):
@@ -173,7 +173,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
     """One WorkManager tick. Collection and publishing are separately opt-in."""
     config = get_config()
     if not config.get("auto_collect_enabled"):
-        return {"status": "disabled"}
+        return json.dumps({"status": "disabled"})
     from datetime import date, datetime, time as clock_time
     now = datetime.now().astimezone()
     start = datetime.strptime(config["schedule_start"], "%H:%M").time()
@@ -181,7 +181,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
     current = now.time().replace(tzinfo=None)
     in_window = start <= current <= end if start <= end else (current >= start or current <= end)
     if not in_window:
-        return {"status": "outside_schedule"}
+        return json.dumps({"status": "outside_schedule"})
     import collector
     drafts = collector.load_json(DRAFTS_FILE)
     today = date.today().isoformat()
@@ -189,7 +189,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
     count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") in statuses)
     target = min(int(config["daily_target"]), int(config["daily_limit"]))
     if count_today >= target:
-        return {"status": "daily_target_reached", "count": count_today}
+        return json.dumps({"status": "daily_target_reached", "count": count_today})
     configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
     import bot
     added = int(collector.collect_releases(bot.anixart, max_new=1) or 0)
@@ -206,7 +206,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
                 collector.save_json(DRAFTS_FILE, drafts)
                 published = True
             break
-    return {"status": "ok", "added": added, "published": published, "count_today": count_today + added, "dashboard": dashboard()}
+    return json.dumps({"status": "ok", "added": added, "published": published, "count_today": count_today + added, "dashboard": dashboard()}, ensure_ascii=False)
 
 
 def export_backup_json():
