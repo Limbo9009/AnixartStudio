@@ -405,7 +405,8 @@ class MainActivity : AppCompatActivity() {
         settingsRow(content, "🎯", "Лимит на день", "Планируемое количество черновиков")
         settingsRow(content, "🔔", "Уведомления", "Состояние и сообщения приложения")
         settingsRow(content, "💾", "Резервные копии", "Сохранение черновиков и истории")
-        settingsRow(content, "🔌", "Подключения", "Диагностика API и Python-движка")
+        settingsRow(content, "🔌", "Подключения", "Ключи API и проверка входа")
+        settingsRow(content, "🧪", "Диагностика Python", "Полный отчёт о модулях движка")
         settingsRow(content, "⏱️", "Автоматический сбор", "Проверка раз в 15 минут; Android может задерживать запуск")
         settingsRow(content, "🚀", "Автопубликация", "Публикация новых комментариев по расписанию")
         content.addView(label("Автопубликация выключена по умолчанию. Все ключи хранятся локально в зашифрованном виде.", 12f, muted),
@@ -487,6 +488,7 @@ class MainActivity : AppCompatActivity() {
         parent.addView(quickRow(emoji, title, subtitle) {
             when (title) {
                 "Подключения" -> showCredentialsDialog()
+                "Диагностика Python" -> PythonEngine.check(this) { showDiagnostics(it) }
                 "Автоматический сбор", "Автопубликация", "Уведомления" -> toggleRuntimeSetting(title)
                 "Расписание" -> showScheduleDialog()
                 "Резервные копии" -> backupLauncher.launch("AnixartStudio-backup.json")
