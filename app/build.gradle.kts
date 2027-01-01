@@ -12,11 +12,32 @@ android {
         applicationId = "com.anixart.studio"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    // Stable debug signing key: subsequent CI APKs can update this installation in place.
+    val stableKeystore = rootProject.file("signing/anixart-studio-debug.jks")
+    val encodedKeystore = rootProject.file("signing/anixart-studio-debug.jks.b64")
+    if (!stableKeystore.exists()) {
+        stableKeystore.parentFile.mkdirs()
+        stableKeystore.writeBytes(java.util.Base64.getDecoder().decode(encodedKeystore.readText().trim()))
+    }
+    signingConfigs {
+        create("stableDebug") {
+            storeFile = stableKeystore
+            storePassword = "studio-update-2027"
+            keyAlias = "anixartstudio"
+            keyPassword = "studio-update-2027"
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
         }
     }
 
