@@ -7,7 +7,6 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
-import kotlin.random.Random
 
 object AutoCollectScheduler {
     private const val WORK_NAME = "anixart_studio_scheduled_cycle"
@@ -28,7 +27,7 @@ object AutoCollectScheduler {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
-        val delayMinutes = Random.nextLong(3, 6)
+        val delayMinutes = 1L
         val request = OneTimeWorkRequestBuilder<AutoCollectWorker>()
             .setConstraints(constraints)
             .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
