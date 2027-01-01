@@ -1,0 +1,281 @@
+import json
+import os
+import random
+import re
+import bot
+import time
+from datetime import date
+
+HISTORY_FILE = os.path.expanduser("~/processed_releases.json")
+DRAFTS_FILE = os.path.expanduser("~/drafts.json")
+DAILY_LIMIT = 30
+# Ограничения одного запуска на каждый нужный черновик.
+MAX_TRIES_PER_DRAFT = 5
+TIME_BUDGET_PER_DRAFT = 240  # секунд; после этого новый релиз не начинаем
+
+generate_comment = bot.generate_comment
+
+
+def clean_comment(text):
+    text = re.sub(r"[^А-Яа-яЁёA-Za-z0-9 .,()«»\"']", "", text)
+    return " ".join(text.split()).strip()
+
+
+def load_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def save_json(path, data):
+    temp = path + ".tmp"
+    with open(temp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(temp, path)
+
+
+def collect_releases(anixart, max_new=None):
+    history = load_json(HISTORY_FILE)
+    drafts = load_json(DRAFTS_FILE)
+
+    processed_ids = {str(x.get("id")) for x in history if isinstance(x, dict)}
+    processed_ids.update(
+        str(x.get("id")) for x in drafts if isinstance(x, dict)
+    )
+
+    today = date.today().isoformat()
+    today_count = sum(
+        1 for x in drafts
+        if isinstance(x, dict)
+        and x.get("date") == today
+        and x.get("status") == "личный каталог"
+    )
+    remaining = max(0, DAILY_LIMIT - today_count)
+    if max_new is not None:
+        remaining = min(remaining, max(0, int(max_new)))
+
+    if remaining == 0:
+        print("На сегодня лимит черновиков уже достигнут.")
+        return 0
+
+    candidates = []
+
+    for method_name in ("discover_interesting", "discover_discussing"):
+        try:
+            result = getattr(anixart, method_name)()
+            for item in result.get("content", []):
+                rid = item.get("action") if method_name == "discover_interesting" else item.get("id")
+                if rid and str(rid).isdigit():
+                    candidates.append(int(rid))
+        except Exception as e:
+            print("Ошибка источника", method_name, repr(e))
+
+    for _ in range(remaining * 3):
+        try:
+            result = anixart.get_random_release(extended_mode=False)
+            release = result.get("release") or {}
+            rid = release.get("id")
+            if rid:
+                candidates.append(int(rid))
+        except Exception as e:
+            print("Ошибка случайного поиска:", repr(e))
+        if len(set(candidates)) >= remaining * 2:
+            break
+
+    random.shuffle(candidates)
+    added = 0
+    tried = 0
+    max_tries = remaining * MAX_TRIES_PER_DRAFT
+    deadline = time.monotonic() + remaining * TIME_BUDGET_PER_DRAFT
+
+    for rid in dict.fromkeys(candidates):
+        if added >= remaining:
+            break
+        if str(rid) in processed_ids:
+            continue
+        if tried >= max_tries or time.monotonic() >= deadline:
+            print(f"Остановка по лимиту: проверено релизов: {tried}.")
+            break
+        tried += 1
+        bot.PROGRESS_PREFIX = f"Релиз {tried} из {max_tries}. "
+        bot.report("progress", text="Получаю данные релиза")
+
+        try:
+            result = anixart.get_release_info(release_id=rid)
+            release = result.get("release") or {}
+
+            if result.get("code") != 0 or not release:
+                continue
+
+            actual_id = str(release.get("id") or rid)
+            if actual_id in processed_ids:
+                continue
+
+            title = release.get("title_ru") or release.get("title_original")
+            if not title:
+                continue
+
+            draft = {
+                "id": int(actual_id),
+                "title": title,
+                "source": release.get("source") or "не указан",
+                "description": (release.get("description") or "")[:1500],
+                "comment": "",
+                "date": today,
+                "status": "личный каталог"
+            }
+
+            try:
+                draft["comment"] = clean_comment(
+                    generate_comment(title, draft["description"])
+                )
+
+                if not draft["comment"]:
+                    raise RuntimeError("Получен пустой комментарий")
+
+                draft["research_sources"] = getattr(
+                    bot, "LAST_SOURCES", []
+                )
+                draft["research_date"] = today
+
+                if not draft["research_sources"]:
+                    raise RuntimeError("Нет сохранённых источников")
+
+                print(
+                    "Исследование завершено. Источников:",
+                    len(draft["research_sources"])
+                )
+
+            except bot.ServiceError:
+                raise
+            except Exception as e:
+                print(
+                    "Исследование не удалось. Релиз не отмечен обработанным:",
+                    repr(e)
+                )
+                continue
+
+            drafts.append(draft)
+            history.append({
+                "id": int(actual_id),
+                "title": title,
+                "date": today
+            })
+            processed_ids.add(actual_id)
+            added += 1
+
+            save_json(DRAFTS_FILE, drafts)
+            save_json(HISTORY_FILE, history)
+
+            print(f"{added}. {title} | ID {actual_id} | {draft['source']}")
+
+            time.sleep(1)
+
+        except bot.ServiceError:
+            raise
+        except Exception as e:
+            print("Ошибка релиза", rid, repr(e))
+
+    print(f"\nДобавлено новых тайтлов: {added} из {remaining}.")
+    print("Автоматическая публикация отключена; черновики требуют ручной проверки.")
+    return added
+
+def save_personal_note(release_id, title, personal_impression, formatted_note):
+    drafts = load_json(DRAFTS_FILE)
+
+    if any(
+        isinstance(item, dict) and str(item.get("id")) == str(release_id)
+        for item in drafts
+    ):
+        print("Заметка для этого проекта уже существует.")
+        return False
+
+    drafts.append({
+        "id": int(release_id),
+        "title": title,
+        "personal_impression": personal_impression,
+        "comment": formatted_note,
+        "date": date.today().isoformat(),
+        "status": "личная заметка"
+    })
+
+    save_json(DRAFTS_FILE, drafts)
+    print("Личная заметка сохранена:", title)
+    return True
+
+
+
+def add_personal_note():
+    """Создать личную заметку на основе впечатления пользователя."""
+    import bot
+    from google import genai
+
+    try:
+        release_id = int(input("ID проекта: ").strip())
+        title = input("Название проекта: ").strip()
+        impression = input("Твоё впечатление: ").strip()
+
+        if not title or not impression:
+            print("Название и впечатление не должны быть пустыми.")
+            return False
+
+        if bot.gemini is None:
+            bot.gemini = genai.Client(api_key=bot.GEMINI_KEY)
+
+        print("\\nОформляю заметку...")
+        note = bot.format_personal_note(title, impression)
+
+        print("\\nГотовая заметка:")
+        print(note)
+
+        confirm = input("\\nСохранить заметку? (д/н): ").strip().lower()
+        if confirm not in ("д", "да", "y", "yes"):
+            print("Сохранение отменено.")
+            return False
+
+        return save_personal_note(
+            release_id, title, impression, note
+        )
+
+    except ValueError:
+        print("ID должен быть числом.")
+        return False
+    except Exception as error:
+        print("Ошибка:", repr(error))
+        return False
+
+
+def main():
+    import bot
+
+    print("\n=== ANIXART: ЛИЧНЫЙ КАТАЛОГ ===")
+    print("Подключение к сервисам...")
+    bot.init_clients()
+
+    while True:
+        print("\n1. Собрать новые релизы")
+        print("2. Создать личную заметку")
+        print("3. Выход")
+
+        try:
+            choice = input("\nВыбери действие: ").strip()
+        except EOFError:
+            print("\nНет интерактивного ввода. Меню закрыто.")
+            break
+
+        if choice == "1":
+            collect_releases(bot.anixart)
+        elif choice == "2":
+            add_personal_note()
+        elif choice == "3":
+            print("Работа завершена.")
+            break
+        else:
+            print("Неизвестная команда.")
+
+
+if __name__ == "__main__":
+    main()
