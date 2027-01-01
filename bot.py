@@ -4,7 +4,6 @@ import time
 import random
 import json
 from anixart import Anixart
-from google import genai
 
 # ====== ЗАМЕНИ ЭТИ ТРИ СТРОКИ ======
 GEMINI_KEY = ""
@@ -14,13 +13,62 @@ ANIXART_PASSWORD = ""
 # Реальные ID релизов
 RELEASE_IDS = [20576]
 
+# ====== GEMINI REST API (без google-genai/cryptography) ======
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+class GeminiAPIError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+class GeminiResponse:
+    def __init__(self, text):
+        self.text = text
+
+class GeminiModels:
+    def __init__(self, api_key):
+        self.api_key = api_key
+
+    def generate_content(self, model, contents, config=None):
+        import json
+        payload = {"contents": [{"parts": [{"text": contents}]}]}
+        if config:
+            payload["generationConfig"] = config
+        request = Request(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model + ":generateContent",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key
+            },
+            method="POST"
+        )
+        try:
+            with urlopen(request, timeout=90) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")
+            raise GeminiAPIError(error.code, detail[:500]) from error
+        candidates = data.get("candidates") or []
+        if not candidates:
+            raise RuntimeError("Gemini не вернул кандидатов: " + str(data.get("promptFeedback", "")))
+        parts = candidates[0].get("content", {}).get("parts", [])
+        answer = "".join(str(part.get("text", "")) for part in parts)
+        return GeminiResponse(answer)
+
+class GeminiClient:
+    def __init__(self, api_key):
+        self.models = GeminiModels(api_key)
+
 # ====== ИНИЦИАЛИЗАЦИЯ ======
 gemini = None
 anixart = None
 
 def init_clients():
     global gemini, anixart
-    gemini = genai.Client(api_key=GEMINI_KEY)
+    gemini = GeminiClient(GEMINI_KEY)
     anixart = Anixart()
     anixart.login(login=ANIXART_LOGIN, password=ANIXART_PASSWORD)
     anixart.session.headers["User-Agent"] = (
@@ -96,7 +144,6 @@ def generate_comment(title, description):
     import re
     from pathlib import Path
     from urllib.request import Request
-    from google.genai import types
 
     global LAST_SOURCES
     LAST_SOURCES = []
@@ -575,7 +622,6 @@ def generate_comment(title, description):
 """
 
     import time
-    from google.genai import errors
 
     retry_delays = (5, 10, 20)
     for attempt in range(4):
@@ -585,11 +631,11 @@ def generate_comment(title, description):
             response = gemini.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.2)
+                config={"temperature": 0.2}
             )
             report("gemini_end", elapsed_seconds=round(time.monotonic() - started, 2))
             break
-        except errors.APIError as error:
+        except GeminiAPIError as error:
             status = getattr(error, "code", None)
             report("gemini_error", status=status,
                    elapsed_seconds=round(time.monotonic() - started, 2))
