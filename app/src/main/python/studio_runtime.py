@@ -340,6 +340,16 @@ def _install_anixart_dns_failover():
     original_request = session_class.request
 
     def resilient_request(session, method, url, *args, **kwargs):
+        # The bundled Anixart client often omits requests' timeout argument.
+        # Without a finite timeout Android may wait forever on a stalled socket,
+        # leaving the test-generation UI permanently in the "searching" stage.
+        try:
+            from urllib.parse import urlsplit
+            request_host = (urlsplit(str(url)).hostname or "").lower()
+        except Exception:
+            request_host = ""
+        if request_host in ("api.anixart.tv", "api.anixsekai.com"):
+            kwargs.setdefault("timeout", (8, 20))
         return _request_with_anixart_dns_failover(
             lambda req_method, req_url, *a, **kw: original_request(
                 session, req_method, req_url, *a, **kw
