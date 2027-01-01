@@ -124,6 +124,10 @@ object PythonEngine {
         }
     }
 
+    fun getTestAttempt(context: Context, onResult: (String) -> Unit) {
+        executeRead(context, onResult) { module -> module.callAttr("get_test_attempt_json").toString() }
+    }
+
     fun getDashboard(context: Context, onResult: (String) -> Unit) {
         executeRead(context, onResult) { module -> module.callAttr("dashboard_json").toString() }
     }
