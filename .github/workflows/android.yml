@@ -365,6 +365,62 @@ jobs:
           if count != 1:
               raise SystemExit("Could not add inner ServiceError propagation")
 
+          # Apply the same network safeguards and checkpoints to the archive source
+          # that is actually copied into the Android APK.
+          anixart_path = root / "anixart.py/src/anixart.py"
+          anixart = anixart_path.read_text(encoding="utf-8")
+          anixart = replace_once(anixart, "from requests import Session",
+              "from requests import Session\n\nDEFAULT_TIMEOUT = (8, 20)",
+              "Anixart timeout constant")
+          anixart = replace_once(anixart,
+              '        response = self.session.post(f"{self.api}{path}", **kwargs)',
+              '        kwargs.setdefault("timeout", DEFAULT_TIMEOUT)\n        response = self.session.post(f"{self.api}{path}", **kwargs)',
+              "Anixart POST timeout")
+          anixart = replace_once(anixart,
+              '        return self.session.get(f"{self.api}{path}").json()',
+              '        response = self.session.get(f"{self.api}{path}", timeout=DEFAULT_TIMEOUT)\n        response.raise_for_status()\n        return response.json()',
+              "Anixart GET timeout")
+
+          collector = replace_once(collector, "generate_comment = bot.generate_comment",
+              '''generate_comment = bot.generate_comment
+
+          def _diag_checkpoint(stage, **fields):
+              event = {"stage": str(stage)}
+              event.update(fields)
+              try:
+                  bot.report("collector_checkpoint", **event)
+              except Exception:
+                  pass
+              print("COLLECTOR_CHECKPOINT " + json.dumps(event, ensure_ascii=False, default=str), flush=True)
+
+          ''',
+              "collector checkpoint helper")
+          collector = replace_once(collector,
+              "            result = getattr(anixart, method_name)()",
+              '            _diag_checkpoint("anixart:" + method_name + ":start")\n            result = getattr(anixart, method_name)()\n            _diag_checkpoint("anixart:" + method_name + ":end", result_count=len(result.get("content", [])))',
+              "discovery checkpoints")
+          collector = replace_once(collector,
+              "            result = anixart.get_random_release(extended_mode=False)",
+              '            _diag_checkpoint("anixart:get_random_release:start")\n            result = anixart.get_random_release(extended_mode=False)\n            _diag_checkpoint("anixart:get_random_release:end")',
+              "random release checkpoints")
+          collector = replace_once(collector,
+              "            result = anixart.get_release_info(release_id=rid)",
+              '            _diag_checkpoint("anixart:get_release_info:start", release_id=rid)\n            result = anixart.get_release_info(release_id=rid)\n            _diag_checkpoint("anixart:get_release_info:end", release_id=rid)',
+              "release detail checkpoints")
+          collector = replace_once(collector,
+              '                    draft["comment"] = clean_comment(',
+              '                    _diag_checkpoint("comment_generation:start", release_id=rid)\n                    draft["comment"] = clean_comment(',
+              "comment generation start checkpoint")
+          collector = replace_once(collector,
+              '                drafts.append(draft)',
+              '                _diag_checkpoint("comment_generation:end", release_id=rid)\n                drafts.append(draft)',
+              "comment generation end checkpoint")
+          collector = replace_once(collector,
+              '            save_json(DRAFTS_FILE, drafts)',
+              '            _diag_checkpoint("files:save_drafts:start", release_id=actual_id)\n            save_json(DRAFTS_FILE, drafts)\n            _diag_checkpoint("files:save_drafts:end", release_id=actual_id)',
+              "draft save checkpoints")
+
+          anixart_path.write_text(anixart, encoding="utf-8")
           bot_path.write_text(bot, encoding="utf-8")
           collector_path.write_text(collector, encoding="utf-8")
           print("Applied bilingual title matching, source diagnostics and official Spirit Circle domain")
