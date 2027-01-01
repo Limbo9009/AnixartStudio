@@ -66,12 +66,15 @@ def update_config(changes):
     config = get_config()
     was_auto_publish_enabled = bool(config.get("auto_publish_enabled"))
     config.update(changes)
+    # The Studio panel may submit its whole form with auto_collect_enabled=False
+    # while the user explicitly enables publishing. Publishing requires collection,
+    # so make that dependency explicit instead of silently turning publishing off.
+    if config.get("auto_publish_enabled"):
+        config["auto_collect_enabled"] = True
     if config.get("auto_publish_enabled") and not was_auto_publish_enabled:
         config["auto_publish_since"] = datetime.now().astimezone().isoformat()
-    if not config.get("auto_publish_enabled"):
+    elif not config.get("auto_publish_enabled"):
         config["auto_publish_since"] = None
-    if changes.get("auto_collect_enabled") is False:
-        config["auto_publish_enabled"] = False
     target = int(config["daily_target"])
     limit = int(config["daily_limit"])
     interval = int(config["minimum_interval_minutes"])
