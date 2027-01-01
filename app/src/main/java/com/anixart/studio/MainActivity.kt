@@ -45,6 +45,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val handler = Handler(Looper.getMainLooper())
+    private var scheduleLoopActive = false
+    private var scheduleTickRunning = false
+    private val schedulePoll = object : Runnable {
+        override fun run() {
+            if (!scheduleLoopActive || isFinishing || isDestroyed) return
+            if (!scheduleTickRunning) {
+                scheduleTickRunning = true
+                val credentials = CredentialStore.load(this@MainActivity)
+                if (listOf("gemini", "anixart_login", "anixart_password", "langsearch").any { credentials[it].isNullOrBlank() }) {
+                    scheduleTickRunning = false
+                } else {
+                    PythonEngine.getConfig(this@MainActivity) { raw ->
+                        val enabled = try {
+                            org.json.JSONObject(raw).optBoolean("auto_collect_enabled", false)
+                        } catch (_: Exception) { false }
+                        if (!scheduleLoopActive || !enabled) {
+                            scheduleTickRunning = false
+                        } else {
+                            PythonEngine.runScheduledCycle(this@MainActivity, credentials) {
+                                scheduleTickRunning = false
+                            }
+                        }
+                    }
+                }
+            }
+            handler.postDelayed(this, 15_000)
+        }
+    }
     private var selected = 0
     private var pulseAnimator: ValueAnimator? = null
     private lateinit var root: LinearLayout
@@ -53,9 +81,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        scheduleLoopActive = true
+        handler.removeCallbacks(schedulePoll)
+        handler.post(schedulePoll)
         if (::pageHost.isInitialized && !isFinishing && !isDestroyed) {
             pageHost.post { if (!isFinishing && !isDestroyed) renderPage(selected) }
         }
+    }
+
+    override fun onPause() {
+        scheduleLoopActive = false
+        handler.removeCallbacks(schedulePoll)
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
