@@ -613,7 +613,7 @@ def generate_comment(title, description):
     try:
         json_text = raw_result
         if json_text.startswith("```"):
-            json_text = re.sub(r"^\`\`\`(?:json)?\\s*|\\s*\`\`\`$", "", json_text, flags=re.IGNORECASE)
+                        json_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", json_text, flags=re.IGNORECASE)
         research_result = json.loads(json_text)
     except (ValueError, TypeError) as error:
         raise RuntimeError("Gemini вернул некорректный структурированный ответ") from error
