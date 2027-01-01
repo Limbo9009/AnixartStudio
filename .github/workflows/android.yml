@@ -160,7 +160,7 @@ jobs:
               "atpress.ne.jp", "eeo.today"
           }
           source_lines.insert(trusted_line, "    trusted_media.update(" + repr(extra_media) + ")")
-          bot = "\\n".join(source_lines) + "\\n"
+          bot = "\n".join(source_lines) + "\n"
 
           bot_path.write_text(bot, encoding="utf-8")
           collector_path.write_text(collector, encoding="utf-8")
