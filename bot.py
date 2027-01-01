@@ -402,14 +402,19 @@ def generate_comment(title, description):
         "kinoryad.ru"
     }
 
-    def source_tier(source):
-        host = urlparse(source["url"]).netloc.lower()
-        if host.startswith("www."):
-            host = host[4:]
+    def source_host(source):
+        # hostname убирает порт, userinfo и завершающую точку; www/subdomains
+        # обрабатываются одинаково для всех доверенных доменов.
+        return (urlparse(source["url"]).hostname or "").lower().rstrip(".")
 
-        if any(host == d or host.endswith("." + d) for d in official_domains):
+    def domain_matches(host, domains):
+        return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+    def source_tier(source):
+        host = source_host(source)
+        if domain_matches(host, official_domains):
             return 0
-        if any(host == d or host.endswith("." + d) for d in trusted_media):
+        if domain_matches(host, trusted_media):
             return 1
         return None
 
@@ -503,11 +508,19 @@ def generate_comment(title, description):
 
         return False
 
-    # В Gemini передаются новости, официальные объявления и публикации СМИ.
-    sources = [
+    # Разделяем доверие к домену и пригодность конкретной страницы:
+    # редакционная статья не должна ошибочно называться недоверенным доменом.
+    trusted_candidates = [
         source for source in found.values()
         if source_tier(source) is not None
-        and not is_catalog_or_product_page(source)
+    ]
+    catalog_rejected = [
+        source for source in trusted_candidates
+        if is_catalog_or_product_page(source)
+    ]
+    sources = [
+        source for source in trusted_candidates
+        if not is_catalog_or_product_page(source)
     ]
 
     # SOURCE_DEDUP_V2
@@ -574,28 +587,36 @@ def generate_comment(title, description):
     if not sources:
         from collections import Counter
 
-        candidate_hosts = Counter()
-        candidate_examples = []
-        for source in found.values():
-            host = urlparse(source["url"]).netloc.lower()
-            if host.startswith("www."):
-                host = host[4:]
-            candidate_hosts[host or "(без домена)"] += 1
-            if len(candidate_examples) < 6:
-                candidate_examples.append(
-                    f'{source["title"][:100]} — {source["url"][:220]}'
-                )
+        if trusted_candidates:
+            blocked_hosts = Counter(source_host(source) or "(без домена)" for source in catalog_rejected)
+            examples = " | ".join(
+                f'{source["title"][:100]} — {source["url"][:220]}'
+                for source in catalog_rejected[:6]
+            )
+            hosts_text = ", ".join(
+                f"{host} ({count})" for host, count in blocked_hosts.most_common(12)
+            )
+            raise RuntimeError(
+                "Найдены доверенные домены, но все их страницы отсеяны фильтром "
+                "каталогов/типов страниц. "
+                f"Отклонено страниц: {len(catalog_rejected)}; домены: {hosts_text}. "
+                f"Примеры: {examples}"
+            )
 
+        candidate_hosts = Counter(source_host(source) or "(без домена)" for source in found.values())
+        candidate_examples = [
+            f'{source["title"][:100]} — {source["url"][:220]}'
+            for source in list(found.values())[:6]
+        ]
         if candidate_hosts:
             hosts_text = ", ".join(
-                f"{host} ({count})"
-                for host, count in candidate_hosts.most_common(12)
+                f"{host} ({count})" for host, count in candidate_hosts.most_common(12)
             )
             examples_text = " | ".join(candidate_examples)
             raise RuntimeError(
                 "Нет доверенных источников по релизу. "
-                f"LangSearch нашёл {len(found)} релевантных страниц, "
-                f"но их домены не входят в список доверенных: {hosts_text}. "
+                f"LangSearch нашёл {len(found)} релевантных страниц; "
+                f"домены вне белого списка: {hosts_text}. "
                 f"Примеры: {examples_text}"
             )
 
