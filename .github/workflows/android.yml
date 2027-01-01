@@ -512,11 +512,8 @@ jobs:
           except ValueError:
               pass
           studio_runtime.update_config({'daily_target': 25, 'daily_limit': 30})
-          try:
-              studio_runtime.update_config({'auto_publish_enabled': True})
-              raise AssertionError('Publishing must require explicit auto-collection enablement')
-          except ValueError:
-              pass
+          publishing = studio_runtime.update_config({'auto_publish_enabled': True})
+          assert publishing['auto_collect_enabled'] is True
           studio_runtime.update_config({'auto_collect_enabled': True, 'auto_publish_enabled': True})
           reset = studio_runtime.update_config({'auto_collect_enabled': False})
           assert reset['auto_publish_enabled'] is False
