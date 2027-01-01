@@ -51,6 +51,42 @@ jobs:
           )
           bot = replace_once(
               bot,
+              "def generate_comment(title, description, alternate_titles=None):",
+              "def generate_comment(title, description, alternate_titles=None, anixart_listing=None):",
+              "Anixart listing context parameter"
+          )
+          bot = replace_once(
+              bot,
+              "    title_key = normalize(title)",
+              """    title_key = normalize(title)
+              anixart_listing_text = json.dumps(
+                  anixart_listing or {}, ensure_ascii=False, default=str
+              )[:8000]""",
+              "serialize Anixart listing state"
+          )
+          bot = replace_once(
+              bot,
+              "Описание из каталога: {description}",
+              "Описание из каталога: {description}\n\nТекущие данные карточки Anixart (JSON): {anixart_listing_text}",
+              "include Anixart listing facts in research prompt"
+          )
+          bot = replace_once(
+              bot,
+              "ЧТО ВАЖНО:",
+              """ФАКТИЧЕСКИЙ СТАТУС В ANIXART:
+          - Сначала изучи переданный JSON карточки Anixart, а не делай вывод только по веб-поиску.
+          - Если в данных явно указано «Скоро» или аналогичный статус ожидания, сообщи, что релиз ожидается.
+          - Если есть конкретная дата выхода/премьеры, используй именно эту дату без изменения.
+          - Если есть явный статус доступности или кнопка «Смотреть», сообщи, что произведение уже доступно к просмотру.
+          - Не трактуй «Смотреть» как подтверждение нового сезона; это только доступность данного произведения.
+          - Не пиши «нет подтверждённого продолжения» как единственный вывод, игнорируя текущий статус карточки Anixart.
+          - Если в JSON нет однозначных значений, не угадывай статус и не придумывай дату.
+          
+          ЧТО ВАЖНО:""",
+              "Anixart status grounding rules"
+          )
+          bot = replace_once(
+              bot,
               "    search_names = aliases.get(title_key, [title])",
               """    extra_names = [
                   str(name).strip() for name in (alternate_titles or [])
@@ -100,9 +136,10 @@ jobs:
                           alternate_titles=[
                               release.get("title_original"),
                               release.get("title_native")
-                          ]
+                          ],
+                          anixart_listing=release
                       )''',
-              "collector alternate titles"
+              "collector alternate titles and Anixart listing status"
           )
 
           collector = replace_once(
