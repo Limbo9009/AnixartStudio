@@ -672,13 +672,13 @@ def _schedule_identity(config, now):
         "end": config["schedule_end"],
         "minimum_target": int(config["daily_target"]),
         "maximum_target": int(config["daily_limit"]),
-        "gap_min": 3,
-        "gap_max": 5,
+        "gap_min": 15,
+        "gap_max": 15,
     }
 
 
 def _build_schedule_state(config, now):
-    """Choose one daily target in the configured range and randomize each 3–5 min gap."""
+    """Choose daily slots separated by at least the configured 15-minute interval."""
     import random
     identity = _schedule_identity(config, now)
     start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
@@ -691,7 +691,7 @@ def _build_schedule_state(config, now):
     if count <= 0:
         slots = []
     else:
-        gaps = [random.randint(3, 5) for _ in range(count - 1)]
+        gaps = [random.randint(identity["gap_min"], identity["gap_max"]) for _ in range(count - 1)]
         occupied = sum(gaps)
         slack = max(0, duration - occupied)
         first = random.randint(0, slack)
@@ -917,7 +917,8 @@ def _scheduled_slot(config, now):
 def _publish_one_pending_draft(anixart, collector, drafts):
     """Publish a prepared draft independently of whether collection found a release."""
     for item in drafts:
-        if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("published_at"):
+        if (not isinstance(item, dict) or item.get("status") != "личный каталог"
+                or item.get("published_at") or not item.get("created_at")):
             continue
         release_id = int(item.get("id") or 0)
         message = str(item.get("comment") or "").strip()
@@ -1070,7 +1071,7 @@ def _assert_publish_allowed(drafts):
             elapsed = datetime.now().astimezone() - datetime.fromisoformat(last)
         except (TypeError, ValueError):
             elapsed = timedelta(days=1)
-        required = timedelta(minutes=3)
+        required = timedelta(minutes=15)
         if elapsed < required:
             remaining = int((required - elapsed).total_seconds() // 60) + 1
             raise ValueError("Следующая публикация разрешена примерно через " + str(remaining) + " мин.")
