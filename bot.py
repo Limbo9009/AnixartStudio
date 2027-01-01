@@ -444,7 +444,8 @@ def generate_comment(title, description):
             "/catalog/",
             "/items/",
             "/item/",
-            "/anime/",
+            # "/anime/" намеренно не блокируем целиком:
+            # редакционные статьи (например, DTF) тоже могут иметь такой URL-путь.
             "/featured/",
             "/tag/",
             "/tags/",
