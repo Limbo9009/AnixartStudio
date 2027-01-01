@@ -20,27 +20,6 @@ android {
         }
     }
 
-    // Stable debug signing key: subsequent CI APKs can update this installation in place.
-    val stableKeystore = rootProject.file("signing/anixart-studio-debug.jks")
-    val encodedKeystore = rootProject.file("signing/anixart-studio-debug.jks.b64")
-    if (!stableKeystore.exists()) {
-        stableKeystore.parentFile.mkdirs()
-        stableKeystore.writeBytes(Base64.getDecoder().decode(encodedKeystore.readText().trim()))
-    }
-    signingConfigs {
-        create("stableDebug") {
-            storeFile = stableKeystore
-            storePassword = "studio-update-2027"
-            keyAlias = "anixartstudio"
-            keyPassword = "studio-update-2027"
-        }
-    }
-    buildTypes {
-        getByName("debug") {
-            signingConfig = signingConfigs.getByName("stableDebug")
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
