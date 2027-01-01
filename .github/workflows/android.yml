@@ -287,39 +287,48 @@ jobs:
               deadline = time.monotonic() + remaining * 240""",
               "collector attempt and time budgets"
           )
-          collector = replace_once(
-              collector,
-              """        if str(rid) in processed_ids:
-                      continue
-
-                  try:""",
-              """        if str(rid) in processed_ids:
-                      continue
-                  if tried >= max_tries or time.monotonic() >= deadline:
-                      print(f"Остановка по лимиту: проверено релизов: {tried}.")
-                      break
-                  tried += 1
-                  bot.PROGRESS_PREFIX = f"Релиз {tried} из {max_tries}. "
-                  bot.report("progress", text="Получаю данные релиза")
-
-                  try:""",
-              "collector progress and deadline"
+          import re
+          def add_collector_progress(source):
+              pattern = r"(?m)^(\\s*)if str\\(rid\\) in processed_ids:\\n\\1    continue\\n\\n\\1try:"
+              def insert(match):
+                  indent = match.group(1)
+                  return "\\n".join([
+                      indent + "if str(rid) in processed_ids:",
+                      indent + "    continue",
+                      indent + "if tried >= max_tries or time.monotonic() >= deadline:",
+                      indent + '    print(f"Остановка по лимиту: проверено релизов: {tried}.")',
+                      indent + "    break",
+                      indent + "tried += 1",
+                      indent + 'bot.PROGRESS_PREFIX = f"Релиз {tried} из {max_tries}. "',
+                      indent + 'bot.report("progress", text="Получаю данные релиза")',
+                      "",
+                      indent + "try:"
+                  ])
+              updated, count = re.subn(pattern, insert, source, count=1)
+              if count != 1:
+                  raise SystemExit("Could not inject collector progress/deadline")
+              return updated
+          collector = add_collector_progress(collector)
+          # A service/quota error must stop the run, not be swallowed as a bad release.
+          collector, count = re.subn(
+              r'(?m)^(\\s*)except Exception as e:\\n\\1    print\\("Ошибка релиза", rid, repr\\(e\\)\\)',
+              lambda m: m.group(1) + "except bot.ServiceError:\\n" + m.group(1) + "    raise\\n"
+                        + m.group(1) + "except Exception as e:\\n"
+                        + m.group(1) + '    print("Ошибка релиза", rid, repr(e))',
+              collector, count=1
           )
-          collector = collector.replace(
-              "            except Exception as e:\\n                print(\\n                    \"Исследование не удалось",
-              "            except bot.ServiceError:\\n                raise\\n            except Exception as e:\\n                print(\\n                    \"Исследование не удалось",
-              1
+          if count != 1:
+              raise SystemExit("Could not add collector ServiceError propagation")
+          # Preserve the ServiceError from the inner research block too.
+          collector, count = re.subn(
+              r'(?m)^(\\s*)except Exception as e:\\n(\\s*)print\\(\\s*["\\']Исследование не удалось',
+              lambda m: m.group(1) + "except bot.ServiceError:\\n" + m.group(1) + "    raise\\n"
+                        + m.group(1) + "except Exception as e:\\n" + m.group(2)
+                        + 'print("Исследование не удалось',
+              collector, count=1
           )
-          collector = replace_once(
-              collector,
-              """        except Exception as e:
-                      print("Ошибка релиза", rid, repr(e))""",
-              """        except bot.ServiceError:
-                      raise
-                  except Exception as e:
-                      print("Ошибка релиза", rid, repr(e))""",
-              "propagate service errors out of collector"
-          )
+          if count != 1:
+              raise SystemExit("Could not add inner ServiceError propagation")
 
           bot_path.write_text(bot, encoding="utf-8")
           collector_path.write_text(collector, encoding="utf-8")
