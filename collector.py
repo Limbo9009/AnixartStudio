@@ -181,7 +181,7 @@ def collect_releases(anixart, max_new=None):
             print("Ошибка релиза", rid, repr(e))
 
     print(f"\nДобавлено новых тайтлов: {added} из {remaining}.")
-    print("Автоматическая публикация отключена; черновики требуют ручной проверки.")
+    print("Сбор завершён. Публикацией управляет планировщик AutoPie согласно настройке AUTO_PUBLISH.")
     return added
 
 def save_personal_note(release_id, title, personal_impression, formatted_note):
