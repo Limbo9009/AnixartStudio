@@ -382,11 +382,14 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     for (index in 0 until array.length()) {
                         val item = array.opt(index)
-                        val pretty = if (item is org.json.JSONObject) item.toString(2) else item.toString()
+                        val isTestEntry = item is org.json.JSONObject && item.optString("storage_scope") == "test"
+                        val pretty = (if (isTestEntry) "ТЕСТОВАЯ ЗАПИСЬ\n" else "") +
+                            (if (item is org.json.JSONObject) item.toString(2) else item.toString())
                         val body = label(pretty, 12f, Color.WHITE).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
                         val entry = card()
                         entry.addView(body)
                         if (kind == "drafts" && item is org.json.JSONObject &&
+                            item.optString("storage_scope") != "test" &&
                             item.optString("status") == "личный каталог" && item.optString("published_at").isBlank()) {
                             entry.addView(actionButton("Опубликовать этот комментарий", Color.rgb(115, 63, 160)) {
                                 AlertDialog.Builder(this@MainActivity)
