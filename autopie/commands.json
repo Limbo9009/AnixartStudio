@@ -158,15 +158,25 @@
         "id": "auto_publish",
         "name": "AUTO_PUBLISH",
         "type": "BOOLEAN",
-        "defaultBoolean": true,
+        "defaultBoolean": false,
         "description": "Автоматически публиковать готовые комментарии. По умолчанию выключено."
       },
       {
         "id": "daily_target",
         "name": "DAILY_TARGET",
         "type": "SLIDER",
-        "default": "1,10,30",
-        "description": "Цель новых комментариев в день",
+        "default": "1,1,96",
+        "description": "Минимум комментариев в день (от 1 до 96)",
+        "flags": [
+          "--int"
+        ]
+      },
+      {
+        "id": "daily_limit",
+        "name": "DAILY_LIMIT",
+        "type": "SLIDER",
+        "default": "1,96,96",
+        "description": "Максимум комментариев в день (от 1 до 96)",
         "flags": [
           "--int"
         ]
@@ -185,8 +195,8 @@
         "id": "schedule_start",
         "name": "SCHEDULE_START",
         "type": "STRING",
-        "default": "07:00",
-        "description": "Начало периода автозапуска",
+        "default": "00:00",
+        "description": "Начало периода автозапуска (круглосуточно)",
         "flags": [
           "--internal-config"
         ]
@@ -195,8 +205,8 @@
         "id": "schedule_end",
         "name": "SCHEDULE_END",
         "type": "STRING",
-        "default": "23:00",
-        "description": "Конец периода автозапуска",
+        "default": "23:59",
+        "description": "Конец периода автозапуска (круглосуточно)",
         "flags": [
           "--internal-config"
         ]
