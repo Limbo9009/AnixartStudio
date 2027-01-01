@@ -1,0 +1,1866 @@
+ANIXARTSTUDIO — ПОЛНЫЙ СНИМОК ПРОЕКТА И ОТЧЁТ О ПРОБЛЕМЕ
+Снимок: 2027-01-01 | Репозиторий: https://github.com/Limbo9009/AnixartStudio | Ветка: main
+
+ПРОБЛЕМА
+В Android-приложении тестовая генерация останавливается на сообщении:
+«Генерация тестового комментария — поиск релизов и подготовка комментария».
+Эта стадия сохраняется перед вызовом collector.collect_releases(...). UI показывает
+последний сохранённый этап и не знает, какой внутренний шаг сборщика сейчас выполняется.
+Поэтому текст на экране не доказывает, что завис именно поиск релизов.
+
+ЧТО ИЗВЕСТНО
+- В клиенте Anixart _get() и _post() используют requests.Session; часть запросов ранее
+  не имела явного timeout.
+- Добавлялся monkey-patch requests.Session.request с timeout=(8,20) для api.anixart.tv
+  и api.anixsekai.com и DNS failover. Это не доказывает, что все операции ограничены
+  по времени: зависание может быть вне requests или на другой библиотеке/хосте.
+- По сообщению пользователя, DNS/HTTPS домены API разрешаются; запрос к корню API
+  возвращал 403. 403 на корневом URL сам по себе не означает, что API недоступен.
+- APK из run #164 (commit 81fd007...) пользователь уже ставил; повторно его не выдавать.
+- В коммитах ca1e9c1..., 1a39126..., b20f011... добавлена API-диагностика:
+  request_start/request_end/request_error, host/path/method, status, elapsed time,
+  тип ошибки и этап тестовой генерации. Query string и секреты не должны логироваться.
+- Smoke tests Python-модулей в CI прошли, но это не тест на реальном Android и не
+  подтверждение исправления зависания.
+- На момент этого снимка успешная финальная Android-сборка для b20f011... не подтверждена.
+
+ПОСЛЕДОВАТЕЛЬНОСТЬ КОММИТОВ
+ca1e9c1... — per-request API-диагностика.
+1a39126... — импорт time для замера длительности.
+b20f011156930f7eef0437abdc67100c9be956c2 — вывод последних API-событий в текст ошибки.
+Не объявлять проблему решённой до проверки на устройстве.
+
+СЛЕДУЮЩИЕ ШАГИ
+1. Дождаться успешной Android-сборки именно commit b20f011...
+2. Установить APK из нового Actions artifact, не старый run #164.
+3. Повторить тест и получить api_diagnostics.jsonl или текст ошибки.
+4. request_start без request_end/request_error покажет вероятно зависший запрос;
+   request_error даст исключение; request_end — статус и длительность.
+5. Если API-запросов нет, проверять configure_bot, синхронизацию профиля, код collector,
+   Gemini/LangSearch, файловые блокировки и другие операции до/вне requests.
+6. Добавить checkpoints непосредственно внутри collector.collect_releases и его функций.
+7. Не менять timeout вслепую. Нужна воспроизводимая проверка.
+
+СЕКРЕТЫ
+Не включать сюда логины, пароли или API-ключи. Архив в конце — исходный код/резервные
+копии, а не пользовательские данные.
+
+
+
+================================================================================
+FILE: .github/workflows/android.yml
+================================================================================
+name: Build Android APK
+# Build with HTTPS DNS fallback and its CI smoke test.
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up host Python 3.11 for Chaquopy
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare embedded Python sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/python
+          unzip -o anixart_full_source.zip -d /tmp/anixart-source
+          test -s /tmp/anixart-source/bot.py
+          test -s /tmp/anixart-source/collector.py
+          test -s /tmp/anixart-source/auto_collect.py
+          test -s /tmp/anixart-source/anixart.py/src/anixart.py
+          python - <<'PY'
+          from pathlib import Path
+
+          root = Path("/tmp/anixart-source")
+          bot_path = root / "bot.py"
+          collector_path = root / "collector.py"
+          bot = bot_path.read_text(encoding="utf-8")
+          collector = collector_path.read_text(encoding="utf-8")
+
+          def replace_once(source, old, new, label):
+              if old not in source:
+                  raise SystemExit("Missing patch anchor: " + label)
+              return source.replace(old, new, 1)
+
+          bot = replace_once(
+              bot,
+              "def generate_comment(title, description):",
+              "def generate_comment(title, description, alternate_titles=None):",
+              "function signature"
+          )
+          bot = replace_once(
+              bot,
+              "    search_names = aliases.get(title_key, [title])",
+              """    extra_names = [
+                  str(name).strip() for name in (alternate_titles or [])
+                  if name and str(name).strip()
+              ]
+              search_names = list(dict.fromkeys(
+                  aliases.get(title_key, [title]) + extra_names
+              ))""",
+              "alternate title collection"
+          )
+          bot = replace_once(
+              bot,
+              """            f'"{title}" anime sequel next season official announcement source'""",
+              """            f'"{title}" anime sequel next season official announcement source',
+                      *[f'"{name}" anime official announcement sequel season' for name in extra_names]""",
+              "alternate-title search query"
+          )
+          bot = replace_once(
+              bot,
+              """            if title_key in aliases:
+                          relevant = any(
+                              normalize(name) in combined
+                              for name in search_names
+                          )
+                      else:""",
+              """            alias_match = any(
+                          len(normalize(name)) >= 4 and normalize(name) in combined
+                          for name in search_names
+                      )
+                      if alias_match:
+                          relevant = True
+                      else:""",
+              "source title matching"
+          )
+          bot = replace_once(
+              bot,
+              '        "gachiakuta-anime.com",',
+              '        "gachiakuta-anime.com",\n        "spiritcircle.jp",',
+              "official domain allowlist"
+          )
+          collector = replace_once(
+              collector,
+              '                    generate_comment(title, draft["description"])',
+              '''                    generate_comment(
+                          title,
+                          draft["description"],
+                          alternate_titles=[
+                              release.get("title_original"),
+                              release.get("title_native")
+                          ]
+                      )''',
+              "collector alternate titles"
+          )
+
+          collector = replace_once(
+              collector,
+              "    random.shuffle(candidates)",
+              """    unique_candidates = list(dict.fromkeys(candidates))
+              already_processed = sum(1 for rid in unique_candidates if str(rid) in processed_ids)
+              print(f"Диагностика подбора: кандидатов={len(unique_candidates)}, уже обработано={already_processed}")
+              random.shuffle(candidates)""",
+              "candidate diagnostics"
+          )
+          import re
+          japanese_block = "\n".join([
+              "    japanese_queries = [",
+              "        f'site:{domain} \"{name}\" アニメ化 OR 続編 OR 第2期 OR 制作決定'",
+              "        for name in search_names[:4]",
+              "        for domain in (",
+              "            \"natalie.mu\", \"oricon.co.jp\", \"mantan-web.jp\",",
+              "            \"dengekionline.com\", \"animeanime.jp\", \"animatetimes.com\",",
+              "            \"famitsu.com\", \"thetv.jp\", \"lisani.jp\", \"spice.eplus.jp\"",
+              "        )",
+              "    ] + [",
+              "        f'\"{name}\" アニメ化 公式発表 続編 第2期'",
+              "        for name in search_names[:4]",
+              "    ]"
+          ])
+          bot, replacements = re.subn(
+              r"(?ms)^    japanese_queries = \[\n.*?^    \]",
+              japanese_block,
+              bot,
+              count=1
+          )
+          if replacements != 1:
+              raise SystemExit("Could not replace Japanese query block safely")
+
+          import ast
+          tree = ast.parse(bot)
+          source_lines = bot.splitlines()
+          trusted_line = None
+          for node in ast.walk(tree):
+              targets = []
+              if isinstance(node, ast.Assign):
+                  targets = [target.id for target in node.targets if isinstance(target, ast.Name)]
+              elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                  targets = [node.target.id]
+              if "trusted_media" in targets:
+                  trusted_line = node.end_lineno
+                  break
+          if trusted_line is None:
+              raise SystemExit("Missing trusted_media source list")
+          extra_media = {
+              "natalie.mu", "oricon.co.jp", "mantan-web.jp",
+              "dengekionline.com", "animeanime.jp", "animatetimes.com",
+              "famitsu.com", "thetv.jp", "lisani.jp", "spice.eplus.jp",
+              "av.watch.impress.co.jp", "news.mynavi.jp", "prtimes.jp",
+              "atpress.ne.jp", "eeo.today"
+          }
+          source_lines.insert(trusted_line, "    trusted_media.update(" + repr(extra_media) + ")")
+          bot = "\n".join(source_lines) + "\n"
+
+          bot_path.write_text(bot, encoding="utf-8")
+          collector_path.write_text(collector, encoding="utf-8")
+          print("Applied bilingual title matching, source diagnostics and official Spirit Circle domain")
+          PY
+          cp /tmp/anixart-source/bot.py app/src/main/python/bot.py
+          cp /tmp/anixart-source/collector.py app/src/main/python/collector.py
+          cp /tmp/anixart-source/auto_collect.py app/src/main/python/auto_collect.py
+          cp /tmp/anixart-source/anixart.py/src/anixart.py app/src/main/python/anixart.py
+          echo '--- patched bot.py lines 75-105 ---'
+          nl -ba app/src/main/python/bot.py | sed -n '75,105p'
+          python -m py_compile app/src/main/python/*.py
+          echo "Embedded Python source files prepared:"
+          ls -l app/src/main/python
+
+      - name: Inspect embedded Python integration contracts
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          for name in ("bot.py", "collector.py", "auto_collect.py", "anixart.py"):
+              path = Path("app/src/main/python") / name
+              tree = ast.parse(path.read_text(encoding="utf-8"))
+              imports = []
+              defs = []
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Import):
+                      imports.extend(alias.name for alias in node.names)
+                  elif isinstance(node, ast.ImportFrom):
+                      imports.append(node.module or "")
+                  elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                      defs.append(node.name)
+              print(f"{name}: imports={sorted(set(imports))}; definitions={sorted(set(defs))}")
+          PY
+      - name: Inspect API integration points
+        shell: bash
+        run: |
+          grep -nE 'genai|GEMINI_KEY|ANIXART_LOGIN|ANIXART_PASSWORD|LAST_SOURCES|send_comment|api.langsearch|LANGSEARCH' app/src/main/python/bot.py || true
+          grep -nE 'HISTORY_FILE|DRAFTS_FILE|collect_releases|save_personal_note|status' app/src/main/python/collector.py || true
+          grep -nE 'SCHEDULE|MIN_GAP|CHECK_INTERVAL|def main|publish|collect' app/src/main/python/auto_collect.py || true
+          echo '--- bot.py first 180 lines ---'
+          sed -n '1,180p' app/src/main/python/bot.py
+          echo '--- collector.py first 140 lines ---'
+          sed -n '1,240p' app/src/main/python/collector.py
+      - name: Test Gemini REST compatibility layer
+        shell: bash
+        run: |
+          python -m pip install requests
+          PYTHONPATH=app/src/main/python python - <<'PY'
+          from unittest.mock import patch
+          from google import genai
+          from google.genai import types, errors
+          class FakeResponse:
+              status_code = 200
+              text = ''
+              def json(self):
+                  return {'candidates': [{'content': {'parts': [{'text': 'ok'}]}}]}
+          with patch('requests.post', return_value=FakeResponse()) as post:
+              config = types.GenerateContentConfig(temperature=0.3, system_instruction='Russian only')
+              result = genai.Client(api_key='test-key').models.generate_content(model='test-model', contents='ping', config=config)
+              assert result.text == 'ok'
+              assert post.call_args.kwargs['params']['key'] == 'test-key'
+              body = post.call_args.kwargs['json']
+              assert body['generationConfig']['temperature'] == 0.3
+              assert body['systemInstruction'] == 'Russian only'
+          assert issubclass(errors.ClientError, errors.APIError)
+          print('Gemini REST shim smoke test passed')
+          PY
+      - name: Smoke-test all embedded application modules
+        shell: bash
+        run: |
+          PYTHONPATH=app/src/main/python python - <<'PY'
+          import bot, collector, auto_collect, studio_runtime, engine_status
+          import json
+          report = json.loads(engine_status.health_check())
+          print(json.dumps(report, ensure_ascii=False, indent=2))
+          assert report['status'] == 'ok', report
+          config = studio_runtime.get_config()
+          assert config['auto_collect_enabled'] is False
+          assert config['auto_publish_enabled'] is False
+          assert json.loads(studio_runtime.scheduled_cycle('', '', '', ''))['status'] == 'disabled'
+          expanded = studio_runtime.update_config({'daily_target': 999, 'daily_limit': 999})
+          assert expanded['daily_target'] == 999 and expanded['daily_limit'] == 999
+          plan = json.loads(studio_runtime.get_schedule_plan_json())
+          assert plan['target'] == 999 and plan['planned_count'] <= 999
+          try:
+              studio_runtime.update_config({'daily_target': 1000})
+              raise AssertionError('Daily target above 999 must be rejected')
+          except ValueError:
+              pass
+          studio_runtime.update_config({'daily_target': 25, 'daily_limit': 30})
+          try:
+              studio_runtime.update_config({'auto_publish_enabled': True})
+              raise AssertionError('Publishing must require explicit auto-collection enablement')
+          except ValueError:
+              pass
+          studio_runtime.update_config({'auto_collect_enabled': True, 'auto_publish_enabled': True})
+          reset = studio_runtime.update_config({'auto_collect_enabled': False})
+          assert reset['auto_publish_enabled'] is False
+          backup = json.loads(studio_runtime.export_backup_json())
+          assert backup['format'] == 'anixart-studio-backup-v1'
+          assert 'credentials' not in backup
+          old_test_drafts = studio_runtime._read(studio_runtime.TEST_DRAFTS_FILE, [])
+          old_test_history = studio_runtime._read(studio_runtime.TEST_HISTORY_FILE, [])
+          try:
+              studio_runtime._write(studio_runtime.TEST_DRAFTS_FILE, [{'id': 777001, 'title': 'Persistence smoke test', 'comment': 'saved', 'test_status': 'generated'}])
+              studio_runtime._write(studio_runtime.TEST_HISTORY_FILE, [{'id': 777001, 'source': 'test_smoke'}])
+              visible_drafts = json.loads(studio_runtime.get_drafts_json())
+              visible_history = json.loads(studio_runtime.get_history_json())
+              assert any(x.get('id') == 777001 and x.get('storage_scope') == 'test' for x in visible_drafts)
+              assert any(x.get('id') == 777001 and x.get('storage_scope') == 'test' for x in visible_history)
+              assert json.loads(studio_runtime.dashboard_json())['test_draft_count'] == 1
+              assert 'test_drafts' in json.loads(studio_runtime.export_backup_json())
+          finally:
+              studio_runtime._write(studio_runtime.TEST_DRAFTS_FILE, old_test_drafts)
+              studio_runtime._write(studio_runtime.TEST_HISTORY_FILE, old_test_history)
+          from types import SimpleNamespace
+          from unittest.mock import patch
+          class FakeSession:
+              def __init__(self):
+                  self.headers = {}
+          class FakeAnixartClient:
+              def __init__(self):
+                  self.api = "https://api.anixart.tv"
+                  self.session = FakeSession()
+          original_api_class = bot.Anixart
+          try:
+              bot.Anixart = FakeAnixartClient
+              studio_runtime._set_anixart_api_base(bot, "https://api.anixsekai.com")
+              api_probe = bot.Anixart()
+              assert api_probe.api == "https://api.anixsekai.com"
+              assert api_probe.session.headers["Host"] == "api.anixsekai.com"
+          finally:
+              bot.Anixart = original_api_class
+          class FakeGemini:
+              class Models:
+                  def generate_content(self, **kwargs):
+                      return SimpleNamespace(text='OK')
+              models = Models()
+          class FakeLangSearch:
+              status_code = 200
+              text = ''
+          with patch.object(studio_runtime, 'configure_bot'), patch.object(bot, 'gemini', FakeGemini()), patch('requests.post', return_value=FakeLangSearch()):
+              connection = json.loads(studio_runtime.test_connections('x', 'x', 'x', 'x'))
+              assert connection['status'] == 'ok', connection
+          import json as json_module
+          class FakeTlsSocket:
+              def sendall(self, data):
+                  assert b'GET /dns-query?' in data
+                  assert b'\r\nHost: cloudflare-dns.com\r\n' in data
+              def close(self):
+                  pass
+          class FakeSSLContext:
+              def wrap_socket(self, raw_socket, server_hostname):
+                  assert server_hostname == 'cloudflare-dns.com'
+                  return raw_socket
+          class FakeHTTPResponse:
+              status = 200
+              def __init__(self, sock):
+                  self.sock = sock
+              def begin(self):
+                  pass
+              def read(self):
+                  return json_module.dumps({
+                      'Answer': [{'type': 1, 'data': '203.0.113.10', 'TTL': 60}]
+                  }).encode('utf-8')
+          def fake_numeric_resolver(address, port, family, socktype, proto, flags):
+              assert address == '203.0.113.10'
+              return [(family or 2, socktype or 1, proto or 6, '', (address, port))]
+          with patch('socket.create_connection', return_value=FakeTlsSocket()) as socket_patch:
+              with patch('ssl.create_default_context', return_value=FakeSSLContext()):
+                  with patch('http.client.HTTPResponse', FakeHTTPResponse):
+                      doh_results = studio_runtime._resolve_anixart_with_doh(
+                          'api.anixart.tv', 443, 0, 1, 6, 0, fake_numeric_resolver
+                      )
+          assert doh_results and doh_results[0][4][0] == '203.0.113.10'
+          print('Anixart HTTPS DNS fallback smoke test passed')
+          calls = []
+          def fake_api_request(method, url, *args, **kwargs):
+              calls.append((method, url, kwargs.get('headers', {}).get('Host')))
+              if 'api.anixart.tv' in url:
+                  raise OSError('NameResolutionError: Failed to resolve api.anixart.tv')
+              return {'status': 200, 'url': url, 'host': kwargs.get('headers', {}).get('Host')}
+          failover = studio_runtime._request_with_anixart_dns_failover(
+              fake_api_request, 'GET',
+              'https://api.anixart.tv/release/20929?extended_mode=True&token=secret'
+          )
+          assert failover['status'] == 200
+          assert 'api.anixsekai.com/release/20929' in failover['url']
+          assert failover['host'] == 'api.anixsekai.com'
+          assert len(calls) == 2, calls
+          print('Anixart request DNS failover smoke test passed')
+          print('Modules, API connection checks, safe automation defaults and credential-free backup passed')
+          PY
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnixartStudio-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+
+================================================================================
+FILE: anixart code ok
+================================================================================
+
+
+================================================================================
+ФАЙЛ: anixart.py/src/anixart.py
+================================================================================
+
+from requests import Session
+
+class Anixart:
+    def __init__(self) -> None:
+        self.api = "https://api.anixart.tv"
+        self.session = Session()
+        self.session.headers = {
+            "User-Agent": "AnixartApp/8.1.2-23031801 (Android 9; SDK 28; x86_64; Asus ASUS_I003DD; ru)",
+            "Connection": "Keep-Alive",
+            "Accept-Encoding": "gzip",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Host": "api.anixart.tv"
+        }
+        self.token = None
+        self.user_id = None
+
+    def _post(self, path: str, data: dict = None, use_json: bool = False) -> dict:
+        if use_json:
+            kwargs = {"json": data, "headers": {"Content-Type": "application/json"}}
+        else:
+            kwargs = {"data": data}
+        response = self.session.post(f"{self.api}{path}", **kwargs)
+        response.raise_for_status()
+        return response.json()
+
+    def _get(self, path: str) -> dict:
+        return self.session.get(f"{self.api}{path}").json()
+
+    def _with_token(self, path: str) -> str:
+        sep = "&" if "?" in path else "?"
+        return f"{path}{sep}token={self.token}"
+
+    def login(self, login: str, password: str) -> dict:
+        data = {
+            "login": login,
+            "password": password
+        }
+        response = self._post("/auth/signIn", data)
+        if "profile" in response:
+            self.token = response["profileToken"]["token"]
+            self.user_id = response["profile"]["id"]
+        return response
+
+    def register(
+            self,
+            email: str,
+            password: str,
+            login: str) -> dict:
+        data = {
+            "login": login,
+            "email": email,
+            "password": password
+        }
+        return self._post("/auth/signUp", data)
+
+    def verify_registration(
+            self,
+            login: str,
+            email: str,
+            password: str,
+            code: int,
+            registration_hash: str) -> dict:
+        data = {
+            "login": login,
+            "email": email,
+            "password": password,
+            "code": code,
+            "hash": registration_hash
+        }
+        return self._post("/auth/verify", data)
+
+    def get_login_firebase(self) -> dict:
+        return self._post(f"/auth/firebase?token={self.token}")
+
+    def get_user_info(self, user_id: int) -> dict:
+        return self._get(self._with_token(f"/profile/{user_id}"))
+
+    def get_user_nickname_history(
+            self, user_id: int, page: int = 0) -> dict:
+        return self._get(
+            f"/profile/login/history/all/{user_id}/{page}")
+
+    def get_block_list(self, page: int = 0) -> dict:
+        return self._get(self._with_token(f"/profile/blocklist/all/{page}"))
+
+    def block_user(self, user_id: int) -> dict:
+        return self._post(self._with_token(f"/profile/blocklist/add/{user_id}"))
+
+    def unblock_user(self, user_id: int) -> dict:
+        return self._post(self._with_token(f"/profile/blocklist/remove/{user_id}"))
+
+    def get_user_voted_releases(
+            self, user_id: int, sort: int = 1, page: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/profile/vote/release/voted/{user_id}/{page}?sort={sort}"))
+
+    def get_user_unvoted_releases(
+            self, user_id: int, sort: int = 1, page: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/profile/vote/release/unvoted/{user_id}/{page}?sort={sort}"))
+
+    def get_all_type_of_sounds(self) -> dict:
+        return self._get(self._with_token("/type/all"))
+
+    def get_user_friends(self, user_id: int, page: int = 0) -> dict:
+        return self._get(self._with_token(f"/profile/friend/all/{user_id}/{page}"))
+
+    def edit_profile_status(self, status: str) -> dict:
+        data = {"status": status}
+        return self._post(self._with_token("/profile/preference/status/edit"),
+            data, use_json=True)
+
+    def edit_profile_social(
+            self,
+            inst_page: str = None,
+            tg_page: str = None,
+            vk_page: str = None,
+            tt_page: str = None,
+            discord_page: str = None) -> dict:
+        data = {
+            "instPage": inst_page,
+            "tgPage": tg_page,
+            "vkPage": vk_page,
+            "ttPage": tt_page,
+            "discordPage": discord_page
+        }
+        filtered = {k: v for k, v in data.items() if v is not None}
+        return self._post(self._with_token("/profile/preference/social/edit"),
+            filtered, use_json=True)
+
+    def get_release_info(
+            self, release_id: int, extended_mode: bool = True) -> dict:
+        return self._get(self._with_token(
+            f"/release/{release_id}?extended_mode={extended_mode}"))
+
+    def search_release(self, query: str) -> dict:
+        data = {"query": query, "searchBy": 0}
+        return self._post(self._with_token("/search/releases/0"), data)
+
+    def search_profile(self, query: str) -> dict:
+        data = {"query": query, "searchBy": 0}
+        return self._post(self._with_token("/search/profiles/0"), data)
+
+    def get_random_release(self, extended_mode: bool = True) -> dict:
+        return self._get(self._with_token(
+            f"/release/random?extended_mode={extended_mode}"))
+
+    def get_release_comments(
+            self, release_id: int, page: int = 0, sort: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/release/comment/all/{release_id}/{page}?sort={sort}"))
+
+    def get_collections(self, page: int = 0) -> dict:
+        return self._get(self._with_token(f"/collection/all/{page}"))
+
+    def send_comment(
+            self,
+            message: str,
+            release_id: int = None,
+            collection_id: int = None,
+            parent_comment_id: str = None,
+            reply_to: str = None,
+            spoiler: bool = False) -> dict:
+        data = {
+            "message": message,
+            "parentCommentId": parent_comment_id,
+            "replyToProfileId": reply_to,
+            "spoiler": spoiler
+        }
+        if release_id:
+            path = self._with_token(f"/release/comment/add/{release_id}")
+        else:
+            path = self._with_token(f"/collection/comment/add/{collection_id}")
+        return self._post(path, data, use_json=True)
+
+    def edit_comment(
+            self,
+            message: str,
+            release_comment_id: int = None,
+            collection_comment_id: int = None,
+            spoiler: bool = False) -> dict:
+        data = {
+            "message": message,
+            "spoiler": spoiler
+        }
+        if release_comment_id:
+            path = self._with_token(f"/release/comment/edit/{release_comment_id}")
+        elif collection_comment_id:
+            path = self._with_token(f"/collection/comment/edit/{collection_comment_id}")
+        else:
+            raise ValueError("Either release_comment_id or collection_comment_id must be provided")
+        return self._post(path, data, use_json=True)
+
+    def discover_discussing(self) -> dict:
+        return self._post(self._with_token("/discover/discussing"))
+
+    def discover_interesting(self) -> dict:
+        return self._post("/discover/interesting")
+
+    def discover_comments(self) -> dict:
+        return self._post("/discover/comments")
+
+    def discover_collections(self) -> dict:
+        return self._post("/discover/collections")
+
+    def get_schedule(self) -> dict:
+        return self._get(self._with_token("/schedule"))
+
+    def get_friend_requests(self) -> dict:
+        return self._get(self._with_token("/profile/friend/requests/in/last"))
+
+    def get_sent_friend_requests(self) -> dict:
+        return self._get(self._with_token("/profile/friend/requests/out/last"))
+
+    def get_friend_recommendations(self) -> dict:
+        return self._get(self._with_token("/profile/friend/recommendations"))
+
+    def send_friend_request(self, user_id: int) -> dict:
+        return self._get(self._with_token(
+            f"/profile/friend/request/send/{user_id}"))
+
+    def accept_friend_request(self, user_id: int) -> dict:
+        return self._get(self._with_token(
+            f"/profile/friend/request/accept/{user_id}"))
+
+    def get_notification_count(self) -> dict:
+        return self._get(self._with_token("/notification/count"))
+
+    def vote_release(self, release_id: int, star: int) -> dict:
+        return self._get(self._with_token(
+            f"/release/vote/add/{release_id}/{star}"))
+
+    def add_into_profile_list(
+            self, release_id: int, status: int = 3) -> dict:
+        return self._get(self._with_token(
+            f"/profile/list/add/{status}/{release_id}"))
+
+    def delete_from_profile_list(
+            self, release_id: int, status: int = 3) -> dict:
+        return self._get(self._with_token(
+            f"/profile/list/delete/{status}/{release_id}"))
+
+    def add_release_to_favorite(self, release_id: int) -> dict:
+        return self._get(self._with_token(f"/favorite/add/{release_id}"))
+
+    def delete_release_from_favorite(self, release_id: int) -> dict:
+        return self._get(self._with_token(f"/favorite/delete/{release_id}"))
+
+    def report_release(
+            self,
+            release_id: int,
+            message: str,
+            reason: int) -> dict:
+        """
+        RELEASE-REPORT REASON-TYPES:
+            1 - MISTAKE IN DESIGN,
+            2 - MISSING SOME SERIES,
+            3 - OTHER
+        """
+        data = {
+			"message": message,
+			"reason": reason
+		}
+        return self._post(self._with_token(f"/release/report/{release_id}"), data)
+
+    def report_release_comment(
+            self,
+            comment_id: int,
+            message: str,
+            reason: int) -> dict:
+        """
+        COMMENT-REPORT REASON-TYPES:
+            1 - SPAM,
+            2 - INSULTS,
+            3 - HARASSMENT,
+            4 - SPOILER,
+            5 - OTHER
+        """
+        data = {
+			"message": message,
+			"reason": reason
+		}
+        return self._post(
+            self._with_token(f"/release/comment/report/{comment_id}"), data)
+
+    def get_release_comment_votes(
+            self,
+            comment_id: int,
+            page: int = 0,
+            sort: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/release/comment/votes/{comment_id}/{page}?sort={sort}"))
+
+    def get_user_profile_list(
+            self,
+            user_id: int,
+            page: int = 1,
+            sort: int = 1) -> dict:
+        return self._get(self._with_token(
+            f"/profile/list/all/{user_id}/{page}/0?sort={sort}"))
+
+    def get_user_comments(
+            self,
+            user_id: int,
+            page: int = 0,
+            sort: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/release/comment/all/profile/{user_id}/{page}?sort={sort}"))
+
+    def get_login_info(self) -> dict:
+        return self._get(self._with_token("/profile/preference/login/info"))
+
+    def change_login(self, login: str) -> dict:
+        return self._post(self._with_token(
+            f"/profile/preference/login/change?login={login}"))
+
+    def change_password(
+            self,
+            current_password: str,
+            new_password: str) -> dict:
+        return self._get(self._with_token(
+            f"/profile/preference/password/change?current={current_password}&new={new_password}"))
+
+    def change_email(
+            self,
+            current_email: str,
+            new_email: str,
+            password: str) -> dict:
+        return self._get(self._with_token(
+            f"/profile/preference/email/change?current_password={password}&current={current_email}&new={new_email}"))
+
+
+======================================================================
+ФАЙЛ: anixart.py
+======================================================================
+
+from requests import Session
+
+class Anixart:
+    def __init__(self) -> None:
+        self.api = "https://api.anixart.tv"
+        self.session = Session()
+        self.session.headers = {
+            "User-Agent": "AnixartApp/8.1.2-23031801 (Android 9; SDK 28; x86_64; Asus ASUS_I003DD; ru)",
+            "Connection": "Keep-Alive",
+            "Accept-Encoding": "gzip",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Host": "api.anixart.tv"
+        }
+        self.token = None
+        self.user_id = None
+
+    def _post(self, path: str, data: dict = None, use_json: bool = False) -> dict:
+        if use_json:
+            kwargs = {"json": data, "headers": {"Content-Type": "application/json"}}
+        else:
+            kwargs = {"data": data}
+        response = self.session.post(f"{self.api}{path}", **kwargs)
+        response.raise_for_status()
+        return response.json()
+
+    def _get(self, path: str) -> dict:
+        return self.session.get(f"{self.api}{path}").json()
+
+    def _with_token(self, path: str) -> str:
+        sep = "&" if "?" in path else "?"
+        return f"{path}{sep}token={self.token}"
+
+    def login(self, login: str, password: str) -> dict:
+        data = {
+            "login": login,
+            "password": password
+        }
+        response = self._post("/auth/signIn", data)
+        if "profile" in response:
+            self.token = response["profileToken"]["token"]
+            self.user_id = response["profile"]["id"]
+        return response
+
+    def register(
+            self,
+            email: str,
+            password: str,
+            login: str) -> dict:
+        data = {
+            "login": login,
+            "email": email,
+            "password": password
+        }
+        return self._post("/auth/signUp", data)
+
+    def verify_registration(
+            self,
+            login: str,
+            email: str,
+            password: str,
+            code: int,
+            registration_hash: str) -> dict:
+        data = {
+            "login": login,
+            "email": email,
+            "password": password,
+            "code": code,
+            "hash": registration_hash
+        }
+        return self._post("/auth/verify", data)
+
+    def get_login_firebase(self) -> dict:
+        return self._post(f"/auth/firebase?token={self.token}")
+
+    def get_user_info(self, user_id: int) -> dict:
+        return self._get(self._with_token(f"/profile/{user_id}"))
+
+    def get_user_nickname_history(
+            self, user_id: int, page: int = 0) -> dict:
+        return self._get(
+            f"/profile/login/history/all/{user_id}/{page}")
+
+    def get_block_list(self, page: int = 0) -> dict:
+        return self._get(self._with_token(f"/profile/blocklist/all/{page}"))
+
+    def block_user(self, user_id: int) -> dict:
+        return self._post(self._with_token(f"/profile/blocklist/add/{user_id}"))
+
+    def unblock_user(self, user_id: int) -> dict:
+        return self._post(self._with_token(f"/profile/blocklist/remove/{user_id}"))
+
+    def get_user_voted_releases(
+            self, user_id: int, sort: int = 1, page: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/profile/vote/release/voted/{user_id}/{page}?sort={sort}"))
+
+    def get_user_unvoted_releases(
+            self, user_id: int, sort: int = 1, page: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/profile/vote/release/unvoted/{user_id}/{page}?sort={sort}"))
+
+    def get_all_type_of_sounds(self) -> dict:
+        return self._get(self._with_token("/type/all"))
+
+    def get_user_friends(self, user_id: int, page: int = 0) -> dict:
+        return self._get(self._with_token(f"/profile/friend/all/{user_id}/{page}"))
+
+    def edit_profile_status(self, status: str) -> dict:
+        data = {"status": status}
+        return self._post(self._with_token("/profile/preference/status/edit"),
+            data, use_json=True)
+
+    def edit_profile_social(
+            self,
+            inst_page: str = None,
+            tg_page: str = None,
+            vk_page: str = None,
+            tt_page: str = None,
+            discord_page: str = None) -> dict:
+        data = {
+            "instPage": inst_page,
+            "tgPage": tg_page,
+            "vkPage": vk_page,
+            "ttPage": tt_page,
+            "discordPage": discord_page
+        }
+        filtered = {k: v for k, v in data.items() if v is not None}
+        return self._post(self._with_token("/profile/preference/social/edit"),
+            filtered, use_json=True)
+
+    def get_release_info(
+            self, release_id: int, extended_mode: bool = True) -> dict:
+        return self._get(self._with_token(
+            f"/release/{release_id}?extended_mode={extended_mode}"))
+
+    def search_release(self, query: str) -> dict:
+        data = {"query": query, "searchBy": 0}
+        return self._post(self._with_token("/search/releases/0"), data)
+
+    def search_profile(self, query: str) -> dict:
+        data = {"query": query, "searchBy": 0}
+        return self._post(self._with_token("/search/profiles/0"), data)
+
+    def get_random_release(self, extended_mode: bool = True) -> dict:
+        return self._get(self._with_token(
+            f"/release/random?extended_mode={extended_mode}"))
+
+    def get_release_comments(
+            self, release_id: int, page: int = 0, sort: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/release/comment/all/{release_id}/{page}?sort={sort}"))
+
+    def get_collections(self, page: int = 0) -> dict:
+        return self._get(self._with_token(f"/collection/all/{page}"))
+
+    def send_comment(
+            self,
+            message: str,
+            release_id: int = None,
+            collection_id: int = None,
+            parent_comment_id: str = None,
+            reply_to: str = None,
+            spoiler: bool = False) -> dict:
+        data = {
+            "message": message,
+            "parentCommentId": parent_comment_id,
+            "replyToProfileId": reply_to,
+            "spoiler": spoiler
+        }
+        if release_id:
+            path = self._with_token(f"/release/comment/add/{release_id}")
+        else:
+            path = self._with_token(f"/collection/comment/add/{collection_id}")
+        return self._post(path, data, use_json=True)
+
+    def edit_comment(
+            self,
+            message: str,
+            release_comment_id: int = None,
+            collection_comment_id: int = None,
+            spoiler: bool = False) -> dict:
+        data = {
+            "message": message,
+            "spoiler": spoiler
+        }
+        if release_comment_id:
+            path = self._with_token(f"/release/comment/edit/{release_comment_id}")
+        elif collection_comment_id:
+            path = self._with_token(f"/collection/comment/edit/{collection_comment_id}")
+        else:
+            raise ValueError("Either release_comment_id or collection_comment_id must be provided")
+        return self._post(path, data, use_json=True)
+
+    def discover_discussing(self) -> dict:
+        return self._post(self._with_token("/discover/discussing"))
+
+    def discover_interesting(self) -> dict:
+        return self._post("/discover/interesting")
+
+    def discover_comments(self) -> dict:
+        return self._post("/discover/comments")
+
+    def discover_collections(self) -> dict:
+        return self._post("/discover/collections")
+
+    def get_schedule(self) -> dict:
+        return self._get(self._with_token("/schedule"))
+
+    def get_friend_requests(self) -> dict:
+        return self._get(self._with_token("/profile/friend/requests/in/last"))
+
+    def get_sent_friend_requests(self) -> dict:
+        return self._get(self._with_token("/profile/friend/requests/out/last"))
+
+    def get_friend_recommendations(self) -> dict:
+        return self._get(self._with_token("/profile/friend/recommendations"))
+
+    def send_friend_request(self, user_id: int) -> dict:
+        return self._get(self._with_token(
+            f"/profile/friend/request/send/{user_id}"))
+
+    def accept_friend_request(self, user_id: int) -> dict:
+        return self._get(self._with_token(
+            f"/profile/friend/request/accept/{user_id}"))
+
+    def get_notification_count(self) -> dict:
+        return self._get(self._with_token("/notification/count"))
+
+    def vote_release(self, release_id: int, star: int) -> dict:
+        return self._get(self._with_token(
+            f"/release/vote/add/{release_id}/{star}"))
+
+    def add_into_profile_list(
+            self, release_id: int, status: int = 3) -> dict:
+        return self._get(self._with_token(
+            f"/profile/list/add/{status}/{release_id}"))
+
+    def delete_from_profile_list(
+            self, release_id: int, status: int = 3) -> dict:
+        return self._get(self._with_token(
+            f"/profile/list/delete/{status}/{release_id}"))
+
+    def add_release_to_favorite(self, release_id: int) -> dict:
+        return self._get(self._with_token(f"/favorite/add/{release_id}"))
+
+    def delete_release_from_favorite(self, release_id: int) -> dict:
+        return self._get(self._with_token(f"/favorite/delete/{release_id}"))
+
+    def report_release(
+            self,
+            release_id: int,
+            message: str,
+            reason: int) -> dict:
+        """
+        RELEASE-REPORT REASON-TYPES:
+            1 - MISTAKE IN DESIGN,
+            2 - MISSING SOME SERIES,
+            3 - OTHER
+        """
+        data = {
+			"message": message,
+			"reason": reason
+		}
+        return self._post(self._with_token(f"/release/report/{release_id}"), data)
+
+    def report_release_comment(
+            self,
+            comment_id: int,
+            message: str,
+            reason: int) -> dict:
+        """
+        COMMENT-REPORT REASON-TYPES:
+            1 - SPAM,
+            2 - INSULTS,
+            3 - HARASSMENT,
+            4 - SPOILER,
+            5 - OTHER
+        """
+        data = {
+			"message": message,
+			"reason": reason
+		}
+        return self._post(
+            self._with_token(f"/release/comment/report/{comment_id}"), data)
+
+    def get_release_comment_votes(
+            self,
+            comment_id: int,
+            page: int = 0,
+            sort: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/release/comment/votes/{comment_id}/{page}?sort={sort}"))
+
+    def get_user_profile_list(
+            self,
+            user_id: int,
+            page: int = 1,
+            sort: int = 1) -> dict:
+        return self._get(self._with_token(
+            f"/profile/list/all/{user_id}/{page}/0?sort={sort}"))
+
+    def get_user_comments(
+            self,
+            user_id: int,
+            page: int = 0,
+            sort: int = 0) -> dict:
+        return self._get(self._with_token(
+            f"/release/comment/all/profile/{user_id}/{page}?sort={sort}"))
+
+    def get_login_info(self) -> dict:
+        return self._get(self._with_token("/profile/preference/login/info"))
+
+    def change_login(self, login: str) -> dict:
+        return self._post(self._with_token(
+            f"/profile/preference/login/change?login={login}"))
+
+    def change_password(
+            self,
+            current_password: str,
+            new_password: str) -> dict:
+        return self._get(self._with_token(
+            f"/profile/preference/password/change?current={current_password}&new={new_password}"))
+
+    def change_email(
+            self,
+            current_email: str,
+            new_email: str,
+            password: str) -> dict:
+        return self._get(self._with_token(
+            f"/profile/preference/email/change?current_password={password}&current={current_email}&new={new_email}"))
+
+
+================================================================================
+FILE: app/build.gradle.kts
+================================================================================
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")
+}
+
+android {
+    namespace = "com.anixart.studio"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.anixart.studio"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 4
+        versionName = "1.3"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        pip {
+            install("requests==2.32.3")
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+}
+
+
+================================================================================
+FILE: app/src/main/AndroidManifest.xml
+================================================================================
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application
+        android:allowBackup="false"
+        android:label="Anixart Studio"
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="false">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+
+
+================================================================================
+FILE: app/src/main/java/com/anixart/studio/AutoCollectScheduler.kt
+================================================================================
+package com.anixart.studio
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
+
+object AutoCollectScheduler {
+    private const val WORK_NAME = "anixart_studio_scheduled_cycle"
+
+    fun ensureScheduled(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<AutoCollectWorker>()
+            .setConstraints(constraints)
+            .setInitialDelay(1, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    fun scheduleNext(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+        val delayMinutes = Random.nextLong(3, 6)
+        val request = OneTimeWorkRequestBuilder<AutoCollectWorker>()
+            .setConstraints(constraints)
+            .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(context.applicationContext)
+            .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    fun stop(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_NAME)
+    }
+}
+
+
+================================================================================
+FILE: app/src/main/java/com/anixart/studio/AutoCollectWorker.kt
+================================================================================
+package com.anixart.studio
+
+import android.content.Context
+import androidx.work.Worker
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import org.json.JSONObject
+import androidx.work.WorkerParameters
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class AutoCollectWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result {
+        val credentials = CredentialStore.load(applicationContext)
+        if (listOf("gemini", "anixart_login", "anixart_password", "langsearch").any { credentials[it].isNullOrBlank() }) {
+            return Result.success()
+        }
+        val latch = CountDownLatch(1)
+        var response = ""
+        PythonEngine.runScheduledCycle(applicationContext, credentials) {
+            response = it
+            latch.countDown()
+        }
+        if (!latch.await(8, TimeUnit.MINUTES)) return Result.retry()
+        if (response.startsWith("Ошибка:")) return Result.retry()
+        try {
+            val result = JSONObject(response)
+            val added = result.optInt("added", 0)
+            val config = result.optJSONObject("dashboard")?.optJSONObject("config")
+            if (added > 0 && config?.optBoolean("notifications_enabled", true) != false) {
+                val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    manager.createNotificationChannel(NotificationChannel("anixart_updates", "Anixart Studio", NotificationManager.IMPORTANCE_DEFAULT))
+                }
+                val notification = NotificationCompat.Builder(applicationContext, "anixart_updates")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Anixart Studio")
+                    .setContentText("Добавлено новых черновиков: $added")
+                    .setAutoCancel(true)
+                    .build()
+                NotificationManagerCompat.from(applicationContext).notify(1001, notification)
+            }
+            if (result.optString("status") != "disabled") {
+                AutoCollectScheduler.scheduleNext(applicationContext)
+            }
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {
+            AutoCollectScheduler.scheduleNext(applicationContext)
+        }
+        return Result.success()
+    }
+}
+
+
+================================================================================
+BASE64 ARCHIVE: anixart_full_source.zip
+Скопировать Base64 в файл и декодировать в ZIP для извлечения исходников collector.py, bot.py и др.
+================================================================================
+UEsDBBQACAgIAOaln10AAAAAAAAAAAAAAAAMAC0AY29sbGVjdG9yLnB5VVQF
+AAEglTZrCgAgAAAAAAABABgAANDp9k6Z3QEAAAAAAAAAAAAAAAAAAAAAtVld
+b9vWGb7XrzjjTchVZu0EAzYN2mA09uotTYDYG5YlHsFIRzYbiRRIqrbneUic
+dd2QrGnWAevWNW16s4tezHGtxbFjB+gvoP7RnvecQ/LwQ4kboAISU4fnvJ/P
++3XkDYZBGLN3o8BvePI5iNKn0PW7wSD7xtOnm0GcPsbegDd6YTBgXTfm9I2p
+N/S90Xh7aXnlytVrzuLSpQXWBm176MbrNt8cgvYo4qFp/OHNYRh0eBTxrhPy
+PncjHtkkkGE1Ll6dX1xZfvnpbuj24vzE/NKla86lpXeWVnDiwmyjscZ9HkIY
+pxMMBtyPsQwF7PJyo9Ho8h7rQAA/XTNjvhlbrQbDhx5xNOR2NLpphsb13yYf
+zST/TfZmJg+SO5OH8zO/cWd+NzvzI2Y3Teubr745vmGcWzWazMA/QUeQCXk8
+Cn1mMMN+N/B8wcGOhn0vNi3LjuLQG5qWkqUfuF2H9DJJ7VSOcEs+0GfDi9dZ
+MORyB3iFYMb9TtD1/LW2MYp7Mz80LOZGrJcfog+840IbIm4TG7NnFd4rMcU2
+r8e8yPOj2PU73KSlJut7UWwx3o84u74qTvLNDh/GzFz0+vxyEC8GI7+7EIZB
+2JRcfr585fJFDsm4WLVyeRQv0JFqR+57PFe7KYTInDAYQmxaZ2/AhPFgaDSK
+hqAtMMTGGQwh5OqOBkOlVI+ORKOQO27U8bz2ogv9mszzu8BC+7y0EEAY8mHf
+hSkkK+GbFD1Bv887cYZj0/W9TTeMm2zgbjo+32hfDnyulFmHDYNwC/rkjtbj
+RfKT8C5s0qICjGlTHkFel/ZuA0jmJjAem4bXNSyL9YKQbUKVjGvRq5sws9eJ
+rZ0qOXs0pFg2M7NNp61krSctzit546DrkuJE2BZfTMv2ogCUBi4iId+EUByJ
+mI1Gg1yEuTLP7M1LeNMHeYMp2Yk3INFuS0Z1W0AlHkVyk5EcJ4eTD5KTyb3k
+GUuOkr3JbrKHxdPka0PpJtE8cD0fqIPMcLo522R6TprR1ZInILJCB0RnfhAz
+AokeHxpFpIzsezNl4CFVKRKWpUwMqtrBNpvNCQ5DOmAknyV7bHInGSdfQ4kD
+aPaAkZLJcyi6y6DreHI7OcG7fSwe0V82uZv8Lxkz7D6d3IEBDnH2ZHJ3smsb
+VjmgZ6UgHRjUI2MTMCnIaZHcN+DxetB1fJeKhs/gES/qBO/x0IF4PORRDNEp
+gWbr9DCKIlrW8kchI0r+0ahPmIET3RhozaMwZ2mZxYxHEnmIaBJFEpAY6AQQ
+xo8hx/VVq8hH8PK6YEQH5Xa3E3tUiIRXNQUJQbX6ySSaE6CQqnAhZ4IRQZOi
+D88ULl1vjcpGVaii2W13iMTYNcnpdDInr3L2gvgDsSk/8iK5FCuPJn+Gs58Q
+7hngQb4/pWgQyNgzCqZtwoDD0OQpFMm0jrCr66/xHL/s++zCmfyo/EcGcmRT
+kmZYE+UTuiFTDVBZZMYuVzKxUZTu3KtqFX6CbNs7xRPCpWrHFKdIh1Qt/x1a
+HZF6jEj7AEnnmYhKRC1LXuAB7qAdLUMzvCZoH1Uxgha5bMjZP2kz3Q/ni/xv
+hty9JZ0n7W1H66Ner891IuK124XxYa7Z3NVkP0rMSLw2tYa3+Fakn2vpwsnz
+ujR1kmgHUvwTi0KdKp6jsPX8EW98W3hJtyNEe4GZfem2ieVr4KoCmkJm6dLG
+78F4tJsSvzpeg6uKOsL4nXjk9h2BV2GXMmaZdEcFu/nBl1txOuvYi/u8HCZi
+0QlHinH1VRAiZfluvxpNpL3Yc1YBRN2nVqeynzRviZqYqWk1q7sEN2wUf2ve
+R8Eo7NCGgh5qVShoIAzHVBIRfMlT/Dsxauh0edRBVy/KQosVfaS/kyQN63pr
+7gezs6s1lNRUAipGLSNqaFqyv6jTRzYzrTN0MumnhN9KBNFH+OF6JtsqXFKc
+oWqrU3n6MqUXUmq6XVar5dBqVJYUhMrS1NfG0PUQuVfRgWFgFeMIcu3n0F8m
+2HFygsSKR1HlpI1O0RU9pzdkK7RFh8kzo0YMxR9hzt2ws+5IuETCLGk3UisS
+RlJ0Opfml1ec5Su/vPrWwrLoOGpUfxVLAQPiJ9vaV1iqKum3MNln6BB3qTCd
+Tt6HTRAAk4eICQBr8n61S0D/WGcyWetqmRrJJ6CBugfDH4g+dE/QQgNK4bZP
+DSoq5JjKoc3E5hLDVk2g0Idq4lQLvBJwZ6jgr6+ZyikHMiSx6z5U+wL7qDV/
+Kt9jfZfgmIL1NHki7P9EvNiTPkieT9NedQlnANdLcm/W4YhvxaNqyEx3fGc5
+Wk95xcxVlKc40KLn0NgWK6poR95os7mixvmdhDZ8q3QVWVO26sN8M7VJCUoS
+Iz1jW3Desdm20HWH/Z4tXWTbmZi0sC0Re04C9dzqTjmcKDbtqM/50JzTXr1u
+w3k7BZ1o8NFHlBv7VPgbfvJ3wqCIyWMZj0xOjiIVCEw+w//HIiaZUpYJQG9n
+nd9OOkSm0nyE87si9VKJOhQTqWh1aVJFggbHYzmATP6E1w9kXBwhjX8oIyPZ
++3F1jj2EPEK3J0jxH1ICuy3S/onM9S/w7lTmFtqcyqSGWiG5dk815CFcDRch
+p3KtYWwqzLJsgzcYItVEsH+TyXuOGHikY6ojPtNNDzVv/laeVLTLDpoh1X1H
+NikW50pxkaE1igX46wOwdqliVe8N/gFvUvLZldPgAez9gE3+KlwlhxJhwnFy
+RI5P7wyQye5O/kIexOo+Fse1twZihGtoBqkmkTx5aHrk2WFa1jBqXIFddQ7K
+z+Q9V9Fn2haVhKbdZWk7qy2YhPJT3aCyBdtR/j5D4knd8ulUkoUSLeOChkVh
+nwK6V0JK9RLeQHoJ3QoKhmEkj+Hfp1SjEEr3WdZQIp4KrCd3KQ3sUVzeURGI
+4rWPqZVK157ICCSOiN0XogG7j/OiHuLlmJBlg5+Efv7rg8Ar/eqwFgRr/ew3
+B3SVrqduGPVeNYcJ3dXAWJ4/HMFkyLBFrMIz2SV8jsx01lGn6N4MQmoleyqN
+PEwzbGl0vgSN08nDWoMk4wIdfQLORqV0asyJ1yf1iryHU1iq5oIakmPELHoI
+hiR5T/pYNcTUV+RZcXrwKmHlTy0D5He63CxebNJHe9+W/rPf6ns0EbhDz7nF
+t9q042cL7yxdXnJ+sXBNM4VS7waqz6PJH2HJ25AMgKlg0LZ1cQnK6jcgGaIl
+lKu8nRu1nuXHotZIpJbjraWxk0dEms/poK3qeeEgxwJRfKzF6KG0eUGNnzIz
+OXgzObF0ZNj9YIOHZuHCJ6UusEEXq8kBXaNSuNLfLfEfGl2rHi6PS7niUGs4
+1dLp2fyvVmsKZd1Vil419WJJB7L9yoiqpfmV2x/JaaRSpSi2UyCLHjkFMkB/
+KDpv9BVT64/Go9g21fLS26b8Fk78zDWtvokUS31PmlW17KZn9Rt+GzV7/vLS
+r+evrrQYkvwnyX8Q0V8l/2TJv9AhfYl/nyaPko9R29ul/ulzca+v90PCl0fi
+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
+3QEAAAAAAAAAAAAAAAAAAAAA1Vptb9s2EP7c/gpCH4ZkiK2k2YbOhRd4rbca
+bV4QuwOGYRBUi7a1yJJKUk4zw/99xzdLlKhITpxsy4dYEo93z72QvDtpRpIl
+IvhLhimjKFymCWFojCkNk/jly2nkU4oGcfjVJ6z3EsFfgGfI88I4ZJ53QHE0
+O0Sdn9BFEmM5zv/4466fhqiPnAVjKe25Ltx2fcmoy1aOSUulQKBXog8OrQTd
+BfYDTCgQrrcE/M/5RDHpDOY4Zk4POQrxIE3d192T7qvOq9Pj05PXxyfoYBAH
+JAkD9OMbNH73Ab16/QZ9ff2D98N3b9CAZqDs+NPYGx0fn7579waR7NA5MgW9
+TeIYTxmA4YI+YJx2BlG4wmW6wXSKU9YZxtMkCOM5J57/HaYWdgxAdyZ3KeY0
+fppG4dTn/N2vndvb284sIctORiLMOeGgzOB9QpmcaLfvxjQkS24wtzN3mDmS
+gQU9MIway52dggTh6SOU+mzRQ5SRIxT4zO+hIJwyNeMIAQfvL5rEPfQ5SSJ4
+/IsfUSzig9Pl8XFz65O5cKLD6QE+57ZB4WzLA2GYCuN8QI9v5xPMMhKbkSFQ
+zpy1jr3NmoPdOEfo22+lvMMuZwyRlas2xxXNLHBt4vhMizSLjNuQLTxhdqso
++C0unJSvmW8cbgrnDH5iQS6tAQ/KmACCEAxA0o0Q0l/nft44OY4omYcagbhW
+fkxhhd8mJKhTnlu+utwEB/CL+C1FpOYIw/rSEo0E0zSJQau+NKwMM8f1M7Zw
+aTiPR7EjoyzfCrhRUpLMwggL02gePQOAEeea5A89ccIHnD//cJi8qE7NF0Jl
+Mp8XBoVJyg2aMDc3wfOQMkwOKvxNa+GlH0bSFcZzwy3mUO69vbhLIIAx8ftA
+V+bro+LGT+nWjVvjrDAJZ3eetBERm12TnQoh+1j78W20B+HDzMdFNN7Cp7Xb
+wZObuETB8cIo/ymNcJQwUkG+i4+kL6o+gg3OE7p4s5Dgzz7F+Wlfvz16ahuW
+vPXMM8vOVBIlF108S9QWpRah8FOTTL2Ld4t7LWBQi9ZdK2Yg1CY1Dqc3sb/E
+3gKsmJA7SygacPieOZcRBGFw3AadwbGATBjYVXJdP4pyrO6aS6nY6XOUTG+8
+KCwcyTtiuc9SgjtnLrEoBAUIUjzH+AA/bROJFuKDoMZtWfxcGAheJqvG6Fkl
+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
+BQABZFo2awoAIAAAAAAAAQAYAABKwvQrmd0BAAAAAAAAAAAAAAAAAAAAAFBL
+AQIUAxQACAgIAKJzn11CSZKskwgAAOgsAAAdAC0AAAAAAAAAAACAgcobAABh
+bml4YXJ0LnB5L3NyYy9hbml4YXJ0LnB5LmJha1VUBQABgDw2awoAIAAAAAAA
+AQAYAADAzyMamd0BAAAAAAAAAAAAAAAAAAAAAFBLAQIUAxQACAgIADh1n11O
+NYyr9QgAADkuAAAlAC0AAAAAAAAAAACAgdUkAABhbml4YXJ0LnB5L3NyYy9h
+bml4YXJ0LnB5LmJlZm9yZV90ZXN0VVQFAAF8PzZrCgAgAAAAAAABABgAAOYw
+6xuZ3QEAAAAAAAAAAAAAAAAAAAAAUEsBAhQDFAAICAgAkoSfXU41jKv1CAAA
+OS4AACAALQAAAAAAAAAAAICBSi4AAGFuaXhhcnQucHkvc3JjL2FuaXhhcnQu
+cHkuYmFja3VwVVQFAAFkWjZrCgAgAAAAAAABABgAAErC9CuZ3QEAAAAAAAAA
+AAAAAAAAAAAAUEsBAhQAFAAICAgAFbafXbBxVg3FKAAA64AAAAYALQAAAAAA
+AAAAAAAAujcAAGJvdC5weVVUBQABmrE2awoAIAAAAAAAAQAYADB4V/Bfmd0B
+AAAAAAAAAAAAAAAAAAAAAFBLBQYAAAAACQAJAI8DAADgYAAAAAA=
