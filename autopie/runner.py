@@ -62,15 +62,12 @@ def main():
         ))
     elif action == "schedule":
         c = required_credentials()
-        runtime.update_config({
-            "auto_collect_enabled": True,
-            # Preserve auto_publish_enabled configured in the Studio dashboard.
-            "daily_target": max(1, min(int(env("DAILY_TARGET", "1")), 96)),
-            "daily_limit": max(1, min(int(env("DAILY_LIMIT", "96")), 96)),
-            "minimum_interval_minutes": max(15, min(int(env("INTERVAL_MINUTES", "15")), 1440)),
-            "schedule_start": "00:00",
-            "schedule_end": "23:59",
-        })
+        # The Studio dashboard is the source of truth for schedule and publishing
+        # preferences. Rewriting them from AutoPie defaults on every CRON tick
+        # silently reset daily_target (often to 1) and the user's time window.
+        config = runtime.get_config()
+        if config.get("auto_publish_enabled") and not config.get("auto_collect_enabled"):
+            runtime.update_config({"auto_collect_enabled": True})
         result = json.loads(runtime.scheduled_cycle(
             c["gemini"], c["login"], c["password"], c["langsearch"]
         ))
