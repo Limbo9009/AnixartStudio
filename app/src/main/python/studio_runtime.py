@@ -676,6 +676,8 @@ def _build_schedule_state(config, now):
         "target": target,
         "slots": slots,
         "attempted": [],
+        "slot_results": {},
+        "grace_minutes": 15,
         "last_attempt": None,
     })
     return state
@@ -687,36 +689,70 @@ def _get_schedule_state(config, now):
     if not isinstance(state, dict) or any(state.get(key) != value for key, value in identity.items()):
         state = _build_schedule_state(config, now)
         _write(SCHEDULE_STATE_FILE, state)
+    # Legacy attempted entries only prove that an attempt was recorded, not
+    # that the operation succeeded. Never display them as completed.
+    results = state.setdefault("slot_results", {})
+    legacy_attempted = set(state.get("attempted", []))
+    for offset in legacy_attempted:
+        key = str(int(offset))
+        if key not in results:
+            results[key] = {
+                "status": "missed",
+                "reason": "Старый журнал не содержит подтверждения успешного выполнения",
+                "updated_at": now.isoformat(),
+            }
+    state.setdefault("grace_minutes", 15)
+    if legacy_attempted:
+        _write(SCHEDULE_STATE_FILE, state)
     return state
 
 
 def get_schedule_plan_json():
-    """Return today's persisted plan and its randomly selected daily target."""
-    from datetime import date, datetime
+    """Return today's plan with truthful persisted execution states."""
+    from datetime import date, datetime, timedelta
     config = get_config()
     now = datetime.now().astimezone()
     state = _get_schedule_state(config, now)
-    attempted = set(state.get("attempted", []))
-    items = []
+    results = state.setdefault("slot_results", {})
     start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
     start_minute = start_dt.hour * 60 + start_dt.minute
-    end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
-    end_minute = end_dt.hour * 60 + end_dt.minute
-    current = now.hour * 60 + now.minute
+    grace_minutes = int(state.get("grace_minutes", 15))
+    items = []
     for offset in state.get("slots", []):
-        minute = (start_minute + int(offset)) % 1440
-        if start_minute <= end_minute:
-            due = current >= minute
-        else:
-            due = current >= minute if minute >= start_minute else current <= end_minute
+        offset = int(offset)
+        minute = (start_minute + offset) % 1440
+        slot_dt = now.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
+        if offset not in results and slot_dt > now + timedelta(hours=12):
+            slot_dt -= timedelta(days=1)
+        record = results.get(str(offset), {})
+        status = record.get("status") if isinstance(record, dict) else None
+        if status not in ("completed", "running", "error", "missed"):
+            if now > slot_dt + timedelta(minutes=grace_minutes):
+                status = "missed"
+                results[str(offset)] = {
+                    "status": "missed",
+                    "reason": "Время слота прошло, подтверждённого запуска нет",
+                    "updated_at": now.isoformat(),
+                }
+            else:
+                status = "planned" if now < slot_dt else "due"
         items.append({
             "time": "{:02d}:{:02d}".format(minute // 60, minute % 60),
-            "offset": int(offset),
-            "status": "processed" if offset in attempted else ("due" if due else "planned"),
+            "offset": offset,
+            "status": status,
+            "reason": record.get("reason", "") if isinstance(record, dict) else "",
         })
+    if results != state.get("slot_results", {}):
+        state["slot_results"] = results
+        _write(SCHEDULE_STATE_FILE, state)
     drafts = _read(DRAFTS_FILE, [])
-    today = date.today().isoformat()
-    published_today = sum(1 for item in drafts if isinstance(item, dict) and str(item.get("published_at", "")).startswith(today))
+    today = now.date().isoformat()
+    published_today = sum(
+        1 for item in drafts if isinstance(item, dict)
+        and str(item.get("published_at", "")).startswith(today)
+    )
+    counts = {key: sum(1 for item in items if item["status"] == key)
+              for key in ("completed", "running", "error", "missed", "planned", "due")}
     return json.dumps({
         "date": today,
         "start": config["schedule_start"],
@@ -727,90 +763,168 @@ def get_schedule_plan_json():
         "daily_limit": int(config["daily_limit"]),
         "slots": items,
         "planned_count": len(items),
-        "attempted_count": len(attempted),
+        "attempted_count": counts["completed"],
+        "completed_count": counts["completed"],
+        "running_count": counts["running"],
+        "error_count": counts["error"],
+        "missed_count": counts["missed"],
         "published_today": published_today,
         "auto_collect_enabled": bool(config.get("auto_collect_enabled")),
         "auto_publish_enabled": bool(config.get("auto_publish_enabled")),
     }, ensure_ascii=False)
 
+_SCHEDULE_EXECUTION_LOCK = None
+
+
+def _schedule_execution_lock():
+    import threading
+    global _SCHEDULE_EXECUTION_LOCK
+    if _SCHEDULE_EXECUTION_LOCK is None:
+        _SCHEDULE_EXECUTION_LOCK = threading.RLock()
+    return _SCHEDULE_EXECUTION_LOCK
+
+
+def _slot_datetime(config, now, offset):
+    start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
+    minute = (start_dt.hour * 60 + start_dt.minute + int(offset)) % 1440
+    candidate = now.replace(hour=minute // 60, minute=minute % 60,
+                             second=0, microsecond=0)
+    if candidate > now + __import__("datetime").timedelta(hours=12):
+        candidate -= __import__("datetime").timedelta(days=1)
+    return candidate
+
 
 def _scheduled_slot(config, now):
-    start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
-    end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
-    start = start_dt.hour * 60 + start_dt.minute
-    end = end_dt.hour * 60 + end_dt.minute
-    current = now.hour * 60 + now.minute
-    if start <= end:
-        if current < start or current > end:
-            return None, None, "outside_schedule"
-        relative = current - start
-    else:
-        if current >= start:
-            relative = current - start
-        elif current <= end:
-            relative = 1440 - start + current
-        else:
-            return None, None, "outside_schedule"
     state = _get_schedule_state(config, now)
-    attempted = set(state.get("attempted", []))
-    due = [slot for slot in state.get("slots", []) if slot <= relative and slot not in attempted]
-    if not due:
-        return None, state, "not_due"
-    last = state.get("last_attempt")
-    if last:
-        try:
-            from datetime import timedelta
-            if now - datetime.fromisoformat(last) < timedelta(minutes=3):
-                return None, state, "minimum_gap"
-        except (TypeError, ValueError):
-            pass
-    return due[0], state, "due"
+    results = state.setdefault("slot_results", {})
+    grace = __import__("datetime").timedelta(minutes=int(state.get("grace_minutes", 15)))
+    for offset in state.get("slots", []):
+        key = str(int(offset))
+        record = results.get(key, {})
+        status = record.get("status") if isinstance(record, dict) else None
+        if status in ("completed", "running", "error", "missed"):
+            continue
+        scheduled_at = _slot_datetime(config, now, offset)
+        if now < scheduled_at:
+            continue
+        if now > scheduled_at + grace:
+            results[key] = {"status": "missed",
+                            "reason": "Пропущено: запуск не начался в допустимое окно",
+                            "updated_at": now.isoformat()}
+            _write(SCHEDULE_STATE_FILE, state)
+            continue
+        return int(offset), state, "due"
+    _write(SCHEDULE_STATE_FILE, state)
+    return None, state, "not_due"
+
+
+def _publish_one_pending_draft(anixart, collector, drafts):
+    """Publish a prepared draft independently of whether collection found a release."""
+    for item in drafts:
+        if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("published_at"):
+            continue
+        release_id = int(item.get("id") or 0)
+        message = str(item.get("comment") or "").strip()
+        if not release_id or not message:
+            continue
+        _assert_not_commented_in_profile(anixart, release_id)
+        _assert_publish_allowed(drafts)
+        response = anixart.send_comment(message=message, release_id=release_id)
+        if not isinstance(response, dict) or response.get("code") != 0:
+            raise RuntimeError("Anixart не подтвердил публикацию: " + str(response)[:240])
+        published_at = datetime.now().astimezone().isoformat()
+        item["published_at"] = published_at
+        _record_publish(published_at)
+        collector.save_json(DRAFTS_FILE, drafts)
+        return True
+    return False
 
 
 def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key):
-    """One WorkManager tick using today's persisted random target and 3–5 minute slots."""
+    """Execute one due slot; collection and publishing are independent operations."""
     config = get_config()
     if not config.get("auto_collect_enabled"):
         return json.dumps({"status": "disabled"})
-    from datetime import date, datetime
-    now = datetime.now().astimezone()
-    state_today = _get_schedule_state(config, now)
-    target = int(state_today.get("target", config["daily_target"]))
     import collector
-    drafts = collector.load_json(DRAFTS_FILE)
-    today = date.today().isoformat()
-    count_today = sum(1 for item in drafts if isinstance(item, dict) and item.get("date") == today and item.get("status") == "личный каталог")
-    if count_today >= target:
-        return json.dumps({"status": "daily_target_reached", "count": count_today, "target": target})
-    slot, state, slot_status = _scheduled_slot(config, now)
-    if slot_status != "due":
-        return json.dumps({"status": slot_status, "target": target})
-    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
-    import bot
-    _sync_profile_comments_to_history(bot.anixart, collector.HISTORY_FILE)
-    added = int(collector.collect_releases(bot.anixart, max_new=1) or 0)
-    state.setdefault("attempted", []).append(slot)
-    state["last_attempt"] = now.isoformat()
-    _write(SCHEDULE_STATE_FILE, state)
-    published = False
-    if config.get("auto_publish_enabled"):
-        drafts = collector.load_json(DRAFTS_FILE)
-        for item in drafts:
-            if not isinstance(item, dict) or item.get("status") != "личный каталог" or item.get("published_at"):
-                continue
+    now = datetime.now().astimezone()
+    with _schedule_execution_lock():
+        slot, state, slot_status = _scheduled_slot(config, now)
+        if slot_status != "due":
+            # Publishing still gets a chance on every scheduler tick, even when
+            # no collection slot is currently due.
+            if not config.get("auto_publish_enabled"):
+                return json.dumps({"status": slot_status})
+            slot = None
+            state = _get_schedule_state(config, now)
+        if slot is not None:
+            state.setdefault("slot_results", {})[str(slot)] = {
+                "status": "running", "started_at": now.isoformat(),
+                "executor": "scheduled",
+            }
+            state["last_attempt"] = now.isoformat()
+            _write(SCHEDULE_STATE_FILE, state)
+
+    try:
+        configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+        import bot
+        added = 0
+        collect_error = None
+        if slot is not None:
             try:
-                _assert_not_commented_in_profile(bot.anixart, int(item.get("id") or 0))
-                _assert_publish_allowed(drafts)
-            except ValueError:
-                break
-            response = bot.anixart.send_comment(message=str(item.get("comment") or ""), release_id=int(item.get("id") or 0))
-            if isinstance(response, dict) and response.get("code") == 0:
-                item["published_at"] = now.isoformat()
-                _record_publish(item["published_at"])
-                collector.save_json(DRAFTS_FILE, drafts)
-                published = True
-            break
-    return json.dumps({"status": "ok", "added": added, "published": published, "count_today": count_today + added, "target": target, "dashboard": dashboard()}, ensure_ascii=False)
+                _sync_profile_comments_to_history(bot.anixart, collector.HISTORY_FILE)
+                drafts_now = collector.load_json(DRAFTS_FILE)
+                today = datetime.now().astimezone().date().isoformat()
+                count_today = sum(
+                    1 for item in drafts_now if isinstance(item, dict)
+                    and item.get("date") == today and item.get("status") == "личный каталог"
+                )
+                target = int(state.get("target", config["daily_target"]))
+                if count_today < target:
+                    added = int(collector.collect_releases(bot.anixart, max_new=1) or 0)
+            except Exception as exc:
+                collect_error = type(exc).__name__ + ": " + str(exc)[:300]
+
+        published = False
+        publish_error = None
+        if config.get("auto_publish_enabled"):
+            try:
+                pending = collector.load_json(DRAFTS_FILE)
+                published = _publish_one_pending_draft(bot.anixart, collector, pending)
+            except Exception as exc:
+                publish_error = type(exc).__name__ + ": " + str(exc)[:300]
+
+        if slot is not None:
+            finished = datetime.now().astimezone()
+            if collect_error is None or published:
+                record = {"status": "completed", "started_at": now.isoformat(),
+                          "finished_at": finished.isoformat(), "added": added,
+                          "published": published}
+            else:
+                record = {"status": "error", "started_at": now.isoformat(),
+                          "finished_at": finished.isoformat(),
+                          "reason": collect_error or publish_error or "Операция не выполнена"}
+            state.setdefault("slot_results", {})[str(slot)] = record
+            state.setdefault("attempted", [])
+            if slot not in state["attempted"]:
+                state["attempted"].append(slot)
+            _write(SCHEDULE_STATE_FILE, state)
+
+        status = "ok" if collect_error is None or published else "error"
+        return json.dumps({
+            "status": status, "added": added, "published": published,
+            "collection_error": collect_error, "publication_error": publish_error,
+            "dashboard": dashboard(),
+        }, ensure_ascii=False)
+    except Exception as exc:
+        if slot is not None:
+            state.setdefault("slot_results", {})[str(slot)] = {
+                "status": "error", "started_at": now.isoformat(),
+                "finished_at": datetime.now().astimezone().isoformat(),
+                "reason": type(exc).__name__ + ": " + str(exc)[:300],
+            }
+            _write(SCHEDULE_STATE_FILE, state)
+        return json.dumps({"status": "error", "message": type(exc).__name__ + ": " + str(exc)[:300]}, ensure_ascii=False)
+
 
 def export_backup_json():
     """Export drafts, processing history and preferences; never export API secrets."""
