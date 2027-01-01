@@ -377,7 +377,14 @@ def generate_comment(title, description):
         "oricon.co.jp",
         "mantan-web.jp",
         "natalie.mu",
-        "dengekionline.com"
+        "dengekionline.com",
+        # Дополнительные редакционные СМИ, найденные LangSearch.
+        "cybersport.ru",
+        "kanobu.ru",
+        "sport-express.net",
+        "ixbt.games",
+        "lenta.ru",
+        "kinoafisha.info"
     }
 
     def source_tier(source):
