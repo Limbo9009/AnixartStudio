@@ -478,18 +478,37 @@ def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
             continue
         _set_anixart_api_base(bot, base_url)
         try:
+            # Recreate the client for each hostname. If TLS negotiation or the
+            # remote edge closes the socket, try the other official API host.
             bot.init_clients()
             if not getattr(getattr(bot, "anixart", None), "token", None):
                 raise RuntimeError("Anixart не вернул токен авторизации; проверьте логин и пароль")
+            _api_diagnostic("anixart_connected", host=host)
             return
         except Exception as exc:
-            if not _is_dns_resolution_error(exc):
-                raise
-            failures.append(host + ": " + str(exc)[:180])
+            message = (type(exc).__name__ + ": " + str(exc)).lower()
+            is_tls_transport_error = any(marker in message for marker in (
+                "sslerror", "ssl eof", "ssleoferror", "unexpected_eof_while_reading",
+                "tlsv1_alert", "handshake failure", "remote end closed connection",
+                "connection reset", "connection aborted", "connectionerror",
+                "protocolerror", "newconnectionerror",
+            ))
+            if _is_dns_resolution_error(exc) or is_tls_transport_error:
+                failures.append(host + ": " + type(exc).__name__ + ": " + str(exc)[:220])
+                _api_diagnostic(
+                    "anixart_host_failover",
+                    failed_host=host,
+                    error_type=type(exc).__name__,
+                    error=str(exc).split("?")[0][:220],
+                    next_host=(candidates[candidates.index(base_url) + 1]
+                               if candidates.index(base_url) + 1 < len(candidates) else None),
+                )
+                continue
+            raise
     raise RuntimeError(
-        "Не удалось разрешить DNS адресов API Anixart. Проверены: "
+        "Не удалось подключиться к API Anixart по обоим адресам. "
         + "; ".join(failures)
-        + ". Проверьте DNS/сеть телефона."
+        + ". Проверьте доступность API и сеть телефона."
     )
     return json.dumps({"status": "connected", "gemini": True, "langsearch": True, "anixart": True}, ensure_ascii=False)
 
