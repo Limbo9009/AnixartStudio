@@ -174,12 +174,32 @@ def _is_dns_resolution_error(error):
 
 
 def _set_anixart_api_base(bot, base_url):
+    """Set the actual bundled client's instance URL and Host header."""
+    from urllib.parse import urlparse
     api_class = getattr(bot, "Anixart", None)
     if api_class is None:
         raise RuntimeError("Не удалось определить API-клиент Anixart")
-    # API_URL is inherited by the bundled wrapper; setting it on the concrete
-    # class overrides the old hard-coded host without editing the bundled ZIP.
+    parsed = urlparse(base_url)
+    host = parsed.hostname
+    if not host:
+        raise RuntimeError("Некорректный адрес API Anixart: " + str(base_url))
+
+    # The bundled Anixart client builds requests from self.api and explicitly
+    # pins the Host header. API_URL alone is ignored by that implementation.
     setattr(api_class, "API_URL", base_url)
+    original_init = getattr(api_class, "_studio_original_init", None)
+    if original_init is None:
+        original_init = api_class.__init__
+        setattr(api_class, "_studio_original_init", original_init)
+
+    def configured_init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        self.api = base_url.rstrip("/")
+        session = getattr(self, "session", None)
+        if session is not None:
+            session.headers["Host"] = host
+
+    api_class.__init__ = configured_init
 
 
 def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
@@ -195,10 +215,9 @@ def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
     bot.ANIXART_PASSWORD = str(anixart_password)
     os.environ["LANGSEARCH_API_KEY"] = str(langsearch_key)
 
-    old_base = getattr(getattr(bot, "Anixart", object), "API_URL", "https://api.anixart.tv")
-    candidates = ["https://api.anixsekai.com"]
-    if old_base not in candidates:
-        candidates.append(old_base)
+    # Both domains have been observed serving the same Anixart API. Always
+    # test both explicitly; the class constant may be stale or absent.
+    candidates = ["https://api.anixsekai.com", "https://api.anixart.tv"]
     failures = []
     for base_url in candidates:
         host = urlparse(base_url).hostname
