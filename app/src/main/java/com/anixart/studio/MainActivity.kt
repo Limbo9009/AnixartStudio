@@ -51,6 +51,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageHost: LinearLayout
     private lateinit var navBar: LinearLayout
 
+    override fun onResume() {
+        super.onResume()
+        if (::pageHost.isInitialized && !isFinishing && !isDestroyed) {
+            pageHost.post { if (!isFinishing && !isDestroyed) renderPage(selected) }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
@@ -329,7 +336,12 @@ class MainActivity : AppCompatActivity() {
                 showCredentialsDialog()
             } else {
                 Toast.makeText(this, "Запускаю сбор в черновики…", Toast.LENGTH_SHORT).show()
-                PythonEngine.collectOnce(this, credentials) { result -> showDiagnostics(result) }
+                PythonEngine.collectOnce(this, credentials) { result ->
+                    if (!isFinishing && !isDestroyed) {
+                        renderPage(selected)
+                        showDiagnostics(result)
+                    }
+                }
             }
         }, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(6) })
         controls.addView(actionButton("■  Стоп", Color.rgb(76, 57, 98)) {
