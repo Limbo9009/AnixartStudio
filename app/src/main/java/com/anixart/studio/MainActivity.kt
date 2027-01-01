@@ -503,6 +503,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showCopyableTestError(title: String, message: String) {
+        // Redact the session token before showing or copying diagnostics.
+        val safeMessage = message.replace(
+            Regex("(?i)(token=)[^&\\s'\\\"\\)]+"),
+            "$1[скрыт]"
+        )
+        AlertDialog.Builder(this).setTitle(title)
+            .setMessage(safeMessage)
+            .setNeutralButton("Скопировать диагностику") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Диагностика Anixart Studio", safeMessage))
+                Toast.makeText(this, "Диагностика скопирована (токен скрыт)", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("Закрыть", null)
+            .show()
+    }
+
     private fun showTestCommentDialog() {
         val credentials = CredentialStore.load(this)
         if (listOf("gemini", "anixart_login", "anixart_password", "langsearch").any { credentials[it].isNullOrBlank() }) {
@@ -520,20 +537,16 @@ class MainActivity : AppCompatActivity() {
                             raw.contains("NameResolutionError", true) ||
                             raw.contains("Failed to resolve", true) ||
                             raw.contains("UnknownHostException", true)
-                        AlertDialog.Builder(this).setTitle(
-                            if (networkError) "Нет соединения с Anixart" else "Ошибка генерации"
-                        ).setMessage(
-                            if (networkError) "Не удалось подключиться к api.anixart.tv. Проверь интернет или DNS и повтори попытку. Тайтлы не считаются обработанными.\n\n$raw"
-                            else raw
-                        ).setPositiveButton("Закрыть", null).show()
+                        showCopyableTestError(
+                            if (networkError) "Нет соединения с Anixart" else "Ошибка генерации",
+                            (if (networkError) "Не удалось получить релиз через API Anixart. Проверь интернет или DNS и повтори попытку. Тайтлы не считаются обработанными.\\n\\n" else "") + raw
+                        )
                         return@generateTestComment
                     }
                     try {
                         val result = org.json.JSONObject(raw)
                         if (result.optString("status") != "ok") {
-                            AlertDialog.Builder(this).setTitle("Не удалось создать тест")
-                                .setMessage(result.optString("message", raw))
-                                .setPositiveButton("Закрыть", null).show()
+                            showCopyableTestError("Не удалось создать тест", result.optString("message", raw))
                             return@generateTestComment
                         }
                         val id = result.optString("test_id")
