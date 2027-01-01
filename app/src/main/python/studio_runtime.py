@@ -861,12 +861,7 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
     with _schedule_execution_lock():
         slot, state, slot_status = _scheduled_slot(config, now)
         if slot_status != "due":
-            # Publishing still gets a chance on every scheduler tick, even when
-            # no collection slot is currently due.
-            if not config.get("auto_publish_enabled"):
-                return json.dumps({"status": slot_status})
-            slot = None
-            state = _get_schedule_state(config, now)
+            return json.dumps({"status": slot_status})
         if slot is not None:
             previous = state.setdefault("slot_results", {}).get(str(slot), {})
             attempts = int(previous.get("attempts", 0)) + 1 if isinstance(previous, dict) else 1
