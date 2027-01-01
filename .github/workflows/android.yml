@@ -332,12 +332,12 @@ jobs:
           def fake_numeric_resolver(address, port, family, socktype, proto, flags):
               assert address == '203.0.113.10'
               return [(family or 2, socktype or 1, proto or 6, '', (address, port))]
-          with patch('socket.create_connection', return_value=FakeTlsSocket()), \\
-               patch('ssl.create_default_context', return_value=FakeSSLContext()), \\
-               patch('http.client.HTTPResponse', FakeHTTPResponse):
-              doh_results = studio_runtime._resolve_anixart_with_doh(
-                  'api.anixart.tv', 443, 0, 1, 6, 0, fake_numeric_resolver
-              )
+          with patch('socket.create_connection', return_value=FakeTlsSocket()) as socket_patch:
+              with patch('ssl.create_default_context', return_value=FakeSSLContext()):
+                  with patch('http.client.HTTPResponse', FakeHTTPResponse):
+                      doh_results = studio_runtime._resolve_anixart_with_doh(
+                          'api.anixart.tv', 443, 0, 1, 6, 0, fake_numeric_resolver
+                      )
           assert doh_results and doh_results[0][4][0] == '203.0.113.10'
           print('Anixart HTTPS DNS fallback smoke test passed')
           calls = []
