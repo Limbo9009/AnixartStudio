@@ -546,10 +546,41 @@ def generate_comment(title, description):
         for source in sources
     ]
 
-    # Комментарий без источников collector всё равно отбрасывает:
-    # не тратим на него запрос Gemini.
+    # Комментарий без проверенных источников collector всё равно отбрасывает.
+    # При пустом результате выводим диагностику: какие релевантные сайты нашёл поиск,
+    # чтобы можно было расширить whitelist только после проверки качества доменов.
     if not sources:
-        raise RuntimeError("Нет доверенных источников по релизу")
+        from collections import Counter
+
+        candidate_hosts = Counter()
+        candidate_examples = []
+        for source in found.values():
+            host = urlparse(source["url"]).netloc.lower()
+            if host.startswith("www."):
+                host = host[4:]
+            candidate_hosts[host or "(без домена)"] += 1
+            if len(candidate_examples) < 6:
+                candidate_examples.append(
+                    f'{source["title"][:100]} — {source["url"][:220]}'
+                )
+
+        if candidate_hosts:
+            hosts_text = ", ".join(
+                f"{host} ({count})"
+                for host, count in candidate_hosts.most_common(12)
+            )
+            examples_text = " | ".join(candidate_examples)
+            raise RuntimeError(
+                "Нет доверенных источников по релизу. "
+                f"LangSearch нашёл {len(found)} релевантных страниц, "
+                f"но их домены не входят в список доверенных: {hosts_text}. "
+                f"Примеры: {examples_text}"
+            )
+
+        raise RuntimeError(
+            "LangSearch не вернул релевантных страниц с текстом для этого релиза. "
+            "Проверь поисковые запросы, название тайтла и ответ LangSearch."
+        )
 
     research = json.dumps(sources, ensure_ascii=False, indent=2)
 
