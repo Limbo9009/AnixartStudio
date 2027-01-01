@@ -136,7 +136,7 @@ def langsearch_request(request):
         return result
 
 
-def generate_comment(title, description):
+def generate_comment(title, description, alternate_titles=None):
     """Ищет релевантные материалы и передаёт их Gemini для анализа."""
     import os
     import json
@@ -183,7 +183,12 @@ def generate_comment(title, description):
             "ガチアクタ"
         ]
 
-    search_names = aliases.get(title_key, [title])
+    search_names = list(aliases.get(title_key, [title]))
+    for candidate in (alternate_titles or []):
+        candidate = str(candidate or "").strip()
+        candidate_key = normalize(candidate)
+        if candidate and candidate_key and all(normalize(existing) != candidate_key for existing in search_names):
+            search_names.append(candidate)
 
     key = os.environ.get("LANGSEARCH_API_KEY")
     if not key:
@@ -214,6 +219,10 @@ def generate_comment(title, description):
             f'"{title}" первоисточник манга манхва ранобэ веб-новелла продолжение',
             f'"{title}" официальный анонс продолжения новый сезон'
         ]
+
+    # Поиск по альтернативному/оригинальному названию из карточки Anixart.
+    for alternate in search_names[1:4]:
+        queries.append(f'"{alternate}" anime manga source material official')
 
     # JAPANESE_MEDIA_SEARCH_V1
     # Дополнительный поиск по японским новостным изданиям и издательствам.
@@ -329,29 +338,32 @@ def generate_comment(title, description):
 
             # SOURCE_TITLE_MATCH_V3: совпадение только по заголовку/URL,
             # а не по случайному упоминанию названия в тексте страницы.
-            title_surface = normalize(page_title + " " + url)
+            def matches_release_name(value):
+                normalized = normalize(value)
+                surface_words = set(normalized.split())
+                for candidate in search_names:
+                    candidate_key = normalize(candidate)
+                    words = [word for word in candidate_key.split() if len(word) >= 3]
+                    if not words:
+                        continue
+                    if len(words) == 1:
+                        if words[0] in surface_words:
+                            return True
+                    else:
+                        matched = sum(1 for word in words if word in surface_words)
+                        required = max(2, int(len(words) * 0.60 + 0.999))
+                        if matched >= required:
+                            return True
+                return False
 
-            if title_key in aliases:
-                relevant = any(
-                    normalize(name) in title_surface
-                    for name in search_names
-                )
-            else:
-                words = [
-                    word for word in title_key.split()
-                    if len(word) >= 4
-                ]
-                surface_words = set(title_surface.split())
-                if len(words) == 1:
-                    # Для однословных названий требуем совпадение в заголовке
-                    # или URL отдельным словом.
-                    relevant = bool(words) and words[0] in surface_words
-                else:
-                    matched = sum(1 for word in words if word in surface_words)
-                    # Смягчаем совпадение для длинных русских названий:
-                    # достаточно 60% значимых слов, но не менее двух.
-                    required = max(2, int(len(words) * 0.60 + 0.999))
-                    relevant = matched >= required
+            # Prefer a title/URL match. Body matching is a fallback for articles
+            # published under an official English/Japanese title while the catalog
+            # uses a Russian title; Gemini still verifies that the page is about
+            # this exact work before using any fact.
+            relevant = (
+                matches_release_name(page_title + " " + url)
+                or matches_release_name(page_text[:5000])
+            )
 
             if not relevant:
                 continue
@@ -632,6 +644,7 @@ def generate_comment(title, description):
 Ты — исследователь аниме и первоисточников. Подготовь короткий, естественный комментарий на русском языке для зрителя Anixart.
 
 Тайтл: {title}
+Альтернативные/оригинальные названия из карточки: {", ".join(search_names[1:]) or "не указаны"}
 Описание каталога: {description}
 Найденные материалы и источники:
 {research}
@@ -687,7 +700,7 @@ def generate_comment(title, description):
 }}
 Все значения должны быть строками. Если источников недостаточно, ставь confidence low и не заполняй пробелы догадками.
 В all_claims_supported укажи yes ТОЛЬКО если каждое конкретное фактическое утверждение в final_comment прямо подтверждается текстом хотя бы одного переданного релевантного источника. Если хотя бы одно утверждение не подтверждено, укажи no.
-Игнорируй источники, в заголовке и URL которых нет точного названия этого произведения: не используй их даже если в тексте страницы оно случайно упомянуто.
+Игнорируй источники, если ни в заголовке, ни в URL, ни в содержании публикации нет названия этого произведения или одного из указанных альтернативных названий. Если название встречается только в тексте, проверь контекст: публикация должна быть именно об этом произведении, а не просто случайно упоминать его.
 Если тип релиза по названию и описанию — игра, фильм или другой формат, не приписывай ему статус аниме/сериала и не выдумывай дату премьеры адаптации.
 
 ТРЕБОВАНИЯ К ГОТОВОМУ КОММЕНТАРИЮ:
