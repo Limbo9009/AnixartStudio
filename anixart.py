@@ -1,5 +1,8 @@
 from requests import Session
 
+DEFAULT_TIMEOUT = (8, 20)
+
+
 class Anixart:
     def __init__(self) -> None:
         self.api = "https://api.anixart.tv"
@@ -19,12 +22,17 @@ class Anixart:
             kwargs = {"json": data, "headers": {"Content-Type": "application/json"}}
         else:
             kwargs = {"data": data}
+        kwargs.setdefault("timeout", DEFAULT_TIMEOUT)
         response = self.session.post(f"{self.api}{path}", **kwargs)
         response.raise_for_status()
         return response.json()
 
     def _get(self, path: str) -> dict:
-        return self.session.get(f"{self.api}{path}").json()
+        response = self.session.get(
+            f"{self.api}{path}", timeout=DEFAULT_TIMEOUT
+        )
+        response.raise_for_status()
+        return response.json()
 
     def _with_token(self, path: str) -> str:
         sep = "&" if "?" in path else "?"
