@@ -289,10 +289,10 @@ jobs:
           )
           import re
           def add_collector_progress(source):
-              pattern = r"(?m)^(\\s*)if str\\(rid\\) in processed_ids:\\n\\1    continue\\n\\n\\1try:"
+              pattern = r"(?m)^(\s*)if str\(rid\) in processed_ids:\n\1    continue\n\n\1try:"
               def insert(match):
                   indent = match.group(1)
-                  return "\\n".join([
+                  return "\n".join([
                       indent + "if str(rid) in processed_ids:",
                       indent + "    continue",
                       indent + "if tried >= max_tries or time.monotonic() >= deadline:",
@@ -309,22 +309,20 @@ jobs:
                   raise SystemExit("Could not inject collector progress/deadline")
               return updated
           collector = add_collector_progress(collector)
-          # A service/quota error must stop the run, not be swallowed as a bad release.
+          # Propagate LangSearch quota/service failures instead of treating them as one bad release.
           collector, count = re.subn(
-              r'(?m)^(\\s*)except Exception as e:\\n\\1    print\\("Ошибка релиза", rid, repr\\(e\\)\\)',
-              lambda m: m.group(1) + "except bot.ServiceError:\\n" + m.group(1) + "    raise\\n"
-                        + m.group(1) + "except Exception as e:\\n"
+              r'(?m)^(\s*)except Exception as e:\n\1    print\("Ошибка релиза", rid, repr\(e\)\)',
+              lambda m: m.group(1) + "except bot.ServiceError:\n" + m.group(1) + "    raise\n"
+                        + m.group(1) + "except Exception as e:\n"
                         + m.group(1) + '    print("Ошибка релиза", rid, repr(e))',
               collector, count=1
           )
           if count != 1:
-              raise SystemExit("Could not add collector ServiceError propagation")
-          # Preserve the ServiceError from the inner research block too.
+              raise SystemExit("Could not add outer ServiceError propagation")
           collector, count = re.subn(
-              r'(?m)^(\\s*)except Exception as e:\\n(\\s*)print\\(\\s*["\\']Исследование не удалось',
-              lambda m: m.group(1) + "except bot.ServiceError:\\n" + m.group(1) + "    raise\\n"
-                        + m.group(1) + "except Exception as e:\\n" + m.group(2)
-                        + 'print("Исследование не удалось',
+              r'(?m)^(\s*)except Exception as e:\n\1    print\(',
+              lambda m: m.group(1) + "except bot.ServiceError:\n" + m.group(1) + "    raise\n"
+                        + m.group(1) + "except Exception as e:\n" + m.group(1) + "    print(",
               collector, count=1
           )
           if count != 1:
