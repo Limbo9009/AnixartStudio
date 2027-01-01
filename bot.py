@@ -324,24 +324,29 @@ def generate_comment(title, description):
             if not url or not page_text.strip():
                 continue
 
-            combined = normalize(page_title + " " + url + " " + page_text)
+            # SOURCE_TITLE_MATCH_V3: совпадение только по заголовку/URL,
+            # а не по случайному упоминанию названия в тексте страницы.
+            title_surface = normalize(page_title + " " + url)
 
             if title_key in aliases:
                 relevant = any(
-                    normalize(name) in combined
+                    normalize(name) in title_surface
                     for name in search_names
                 )
             else:
                 words = [
-                    word for word in normalize(title).split()
+                    word for word in title_key.split()
                     if len(word) >= 4
                 ]
-                matched = sum(1 for word in words if word in combined)
-                minimum_matches = 1 if len(words) == 1 else 2
-                relevant = bool(words) and matched >= max(
-                    minimum_matches,
-                    int(len(words) * 0.65 + 0.999)
-                )
+                surface_words = set(title_surface.split())
+                if len(words) == 1:
+                    # Для однословных названий требуем совпадение в заголовке
+                    # или URL отдельным словом.
+                    relevant = bool(words) and words[0] in surface_words
+                else:
+                    matched = sum(1 for word in words if word in surface_words)
+                    required = max(2, int(len(words) * 0.75 + 0.999))
+                    relevant = matched >= required
 
             if not relevant:
                 continue
@@ -633,9 +638,13 @@ def generate_comment(title, description):
   "continuation": "точная глава/том и короткое обоснование либо неизвестно",
   "interesting_fact": "один проверяемый факт либо пустая строка",
   "confidence": "high / medium / low",
+  "all_claims_supported": "yes / no",
   "final_comment": "готовый комментарий"
 }}
 Все значения должны быть строками. Если источников недостаточно, ставь confidence low и не заполняй пробелы догадками.
+В all_claims_supported укажи yes ТОЛЬКО если каждое конкретное фактическое утверждение в final_comment прямо подтверждается текстом хотя бы одного переданного релевантного источника. Если хотя бы одно утверждение не подтверждено, укажи no.
+Игнорируй источники, в заголовке и URL которых нет точного названия этого произведения: не используй их даже если в тексте страницы оно случайно упомянуто.
+Если тип релиза по названию и описанию — игра, фильм или другой формат, не приписывай ему статус аниме/сериала и не выдумывай дату премьеры адаптации.
 
 ТРЕБОВАНИЯ К ГОТОВОМУ КОММЕНТАРИЮ:
 - Только русский язык, естественная речь обычного зрителя, обычно 1–3 коротких предложения.
@@ -707,6 +716,20 @@ def generate_comment(title, description):
     comment = str(research_result.get("final_comment") or "").strip()
     if not comment:
         raise RuntimeError("Gemini не сформировал готовый комментарий")
+
+    confidence = str(research_result.get("confidence") or "").strip().lower()
+    claims_supported = str(
+        research_result.get("all_claims_supported") or ""
+    ).strip().lower()
+    if confidence not in ("high", "medium"):
+        raise RuntimeError(
+            "Комментарий отклонён: низкая или неуказанная уверенность исследования"
+        )
+    if claims_supported != "yes":
+        raise RuntimeError(
+            "Комментарий отклонён: не все фактические утверждения подтверждены источниками"
+        )
+
     LAST_RESEARCH = research_result
 
     # FINAL_COMMENT_SAFETY_V1
