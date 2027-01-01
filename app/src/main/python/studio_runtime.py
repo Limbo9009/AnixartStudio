@@ -290,7 +290,7 @@ def _install_anixart_doh_resolver():
                 raise socket.gaierror(
                     "Anixart DNS failed for " + normalized
                     + "; Android DNS: " + str(system_dns_error)[:220]
-                    + "; HTTPS DNS: " + type(doh_error).__name__ + ": "
+                    + "; HTTPS DNS: " + doh_error.__class__.__name__ + ": "
                     + str(doh_error)[:420]
                 ) from doh_error
 
