@@ -4,7 +4,7 @@ import random
 import re
 import bot
 import time
-from datetime import date
+from datetime import date, datetime
 
 HISTORY_FILE = os.path.expanduser("~/processed_releases.json")
 DRAFTS_FILE = os.path.expanduser("~/drafts.json")
