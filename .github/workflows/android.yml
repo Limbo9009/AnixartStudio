@@ -1,5 +1,5 @@
 name: Build Android APK
-# Rebuild after API DNS failover and copyable test diagnostics fixes.
+# Build with HTTPS DNS fallback and its CI smoke test.
 
 on:
   push:
