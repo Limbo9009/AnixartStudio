@@ -173,8 +173,58 @@ def _is_dns_resolution_error(error):
     ))
 
 
+def _request_with_anixart_dns_failover(request_callable, method, url, *args, **kwargs):
+    """Retry the same API request against the alternate Anixart host on DNS failure."""
+    from urllib.parse import urlsplit, urlunsplit
+    try:
+        return request_callable(method, url, *args, **kwargs)
+    except Exception as exc:
+        if not _is_dns_resolution_error(exc):
+            raise
+        parts = urlsplit(str(url))
+        host = (parts.hostname or "").lower()
+        hosts = {"api.anixart.tv", "api.anixsekai.com"}
+        if host not in hosts:
+            raise
+        fallback_host = "api.anixsekai.com" if host == "api.anixart.tv" else "api.anixart.tv"
+        netloc = fallback_host + ((":" + str(parts.port)) if parts.port else "")
+        fallback_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+        fallback_kwargs = dict(kwargs)
+        headers = dict(fallback_kwargs.get("headers") or {})
+        headers["Host"] = fallback_host
+        fallback_kwargs["headers"] = headers
+        try:
+            return request_callable(method, fallback_url, *args, **fallback_kwargs)
+        except Exception as fallback_exc:
+            if _is_dns_resolution_error(fallback_exc):
+                raise RuntimeError(
+                    "DNS недоступен для обоих API Anixart (api.anixart.tv и api.anixsekai.com)"
+                ) from fallback_exc
+            raise
+
+
+def _install_anixart_dns_failover():
+    """Install failover at requests.Session.request so every library endpoint uses it."""
+    import requests
+    session_class = requests.sessions.Session
+    if getattr(session_class, "_studio_dns_failover_installed", False):
+        return
+    original_request = session_class.request
+
+    def resilient_request(session, method, url, *args, **kwargs):
+        return _request_with_anixart_dns_failover(
+            lambda req_method, req_url, *a, **kw: original_request(
+                session, req_method, req_url, *a, **kw
+            ),
+            method, url, *args, **kwargs
+        )
+
+    session_class.request = resilient_request
+    session_class._studio_dns_failover_installed = True
+
+
 def _set_anixart_api_base(bot, base_url):
-    """Set the actual bundled client's instance URL and Host header."""
+    """Set the bundled client's actual instance URL and Host header."""
     from urllib.parse import urlparse
     api_class = getattr(bot, "Anixart", None)
     if api_class is None:
@@ -183,9 +233,7 @@ def _set_anixart_api_base(bot, base_url):
     host = parsed.hostname
     if not host:
         raise RuntimeError("Некорректный адрес API Anixart: " + str(base_url))
-
-    # The bundled Anixart client builds requests from self.api and explicitly
-    # pins the Host header. API_URL alone is ignored by that implementation.
+    _install_anixart_dns_failover()
     setattr(api_class, "API_URL", base_url)
     original_init = getattr(api_class, "_studio_original_init", None)
     if original_init is None:
@@ -198,31 +246,6 @@ def _set_anixart_api_base(bot, base_url):
         session = getattr(self, "session", None)
         if session is not None:
             session.headers["Host"] = host
-            # Retry a request against the alternate host if DNS fails after login.
-            if callable(getattr(session, "request", None)):
-                original_request = session.request
-                primary_host = host
-                fallback_host = "api.anixart.tv" if primary_host != "api.anixart.tv" else "api.anixsekai.com"
-    
-                def resilient_request(method, url, *request_args, **request_kwargs):
-                    try:
-                        return original_request(method, url, *request_args, **request_kwargs)
-                    except Exception as exc:
-                        if not _is_dns_resolution_error(exc):
-                            raise
-                        from urllib.parse import urlsplit, urlunsplit
-                        parts = urlsplit(str(url))
-                        if parts.hostname != primary_host:
-                            raise
-                        netloc = fallback_host + ((":" + str(parts.port)) if parts.port else "")
-                        fallback_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
-                        fallback_kwargs = dict(request_kwargs)
-                        fallback_headers = dict(fallback_kwargs.get("headers") or {})
-                        fallback_headers["Host"] = fallback_host
-                        fallback_kwargs["headers"] = fallback_headers
-                        return original_request(method, fallback_url, *request_args, **fallback_kwargs)
-    
-                session.request = resilient_request
 
     api_class.__init__ = configured_init
 
