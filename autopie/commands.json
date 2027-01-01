@@ -1,0 +1,206 @@
+{
+  "Anixart Studio — установка": {
+    "id": "anixart-studio.install",
+    "type": "SHARE",
+    "path": "anixart_studio",
+    "flags": [
+      "--show-loading-screen"
+    ],
+    "command": "#@PYTHON\nimport os, subprocess, sys, urllib.request\nfrom pathlib import Path\n\nhome = Path.home() / \"anixart_studio\"\nhome.mkdir(parents=True, exist_ok=True)\nsubprocess.run([sys.executable, \"-m\", \"pip\", \"install\", \"--upgrade\", \"requests\", \"google-genai\"], check=True)\nbase = \"https://raw.githubusercontent.com/Limbo9009/AnixartStudio/main/\"\nfiles = {\n    \"bot.py\": \"bot.py\",\n    \"anixart.py\": \"anixart.py\",\n    \"collector.py\": \"collector.py\",\n    \"studio_runtime.py\": \"app/src/main/python/studio_runtime.py\",\n    \"runner.py\": \"autopie/runner.py\",\n}\nfor local_name, repo_path in files.items():\n    url = base + repo_path\n    target = home / local_name\n    temporary = home / (local_name + \".download\")\n    print(\"Загрузка\", repo_path)\n    with urllib.request.urlopen(url, timeout=45) as response:\n        temporary.write_bytes(response.read())\n    if temporary.stat().st_size < 100:\n        raise RuntimeError(\"Получен пустой или неполный файл: \" + repo_path)\n    temporary.replace(target)\nprint(\"Установка Anixart Studio завершена:\", home)\n",
+    "extras": []
+  },
+  "Anixart Studio — управление": {
+    "id": "anixart-studio.control",
+    "type": "SHARE",
+    "path": "anixart_studio",
+    "flags": [
+      "--show-loading-screen"
+    ],
+    "command": "#@PYTHON\nimport os, runpy\nos.environ.setdefault('ACTION', 'dashboard')\nrunpy.run_path(str(__import__('pathlib').Path.home() / 'anixart_studio' / 'runner.py'), run_name='__main__')",
+    "extras": [
+      {
+        "id": "action",
+        "name": "ACTION",
+        "type": "SELECTABLE",
+        "default": "dashboard",
+        "description": "Выбери действие",
+        "selectableOptions": {
+          "Проверить подключение": "test",
+          "Собрать черновики": "collect",
+          "Показать статистику": "dashboard",
+          "Опубликовать черновик": "publish"
+        }
+      },
+      {
+        "id": "gemini_key",
+        "name": "GEMINI_KEY",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Ключ Google Gemini",
+        "flags": [
+          "--password",
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "anixart_login",
+        "name": "ANIXART_LOGIN",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Логин Anixart",
+        "flags": [
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "anixart_password",
+        "name": "ANIXART_PASSWORD",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Пароль Anixart",
+        "flags": [
+          "--password",
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "langsearch_key",
+        "name": "LANGSEARCH_KEY",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Ключ LangSearch",
+        "flags": [
+          "--password",
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "max_new",
+        "name": "MAX_NEW",
+        "type": "SLIDER",
+        "default": "1,1,30",
+        "description": "Сколько новых черновиков собрать",
+        "flags": [
+          "--int"
+        ]
+      },
+      {
+        "id": "draft_index",
+        "name": "DRAFT_INDEX",
+        "type": "STRING",
+        "default": "0",
+        "description": "Номер черновика для публикации (нумерация с нуля)"
+      }
+    ]
+  },
+  "Anixart Studio — автосбор": {
+    "id": "anixart-studio.scheduler",
+    "type": "CRON",
+    "cronInterval": "30m",
+    "path": "anixart_studio",
+    "flags": [
+      "--show-loading-screen-small"
+    ],
+    "command": "#@PYTHON\nimport os, runpy\nos.environ['ACTION'] = 'schedule'\nrunpy.run_path(str(__import__('pathlib').Path.home() / 'anixart_studio' / 'runner.py'), run_name='__main__')",
+    "extras": [
+      {
+        "id": "gemini_key",
+        "name": "GEMINI_KEY",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Ключ Google Gemini",
+        "flags": [
+          "--password",
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "anixart_login",
+        "name": "ANIXART_LOGIN",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Логин Anixart",
+        "flags": [
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "anixart_password",
+        "name": "ANIXART_PASSWORD",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Пароль Anixart",
+        "flags": [
+          "--password",
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "langsearch_key",
+        "name": "LANGSEARCH_KEY",
+        "type": "STRING",
+        "default": "",
+        "required": true,
+        "description": "Ключ LangSearch",
+        "flags": [
+          "--password",
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "auto_publish",
+        "name": "AUTO_PUBLISH",
+        "type": "BOOLEAN",
+        "defaultBoolean": false,
+        "description": "Автоматически публиковать готовые комментарии. По умолчанию выключено."
+      },
+      {
+        "id": "daily_target",
+        "name": "DAILY_TARGET",
+        "type": "SLIDER",
+        "default": "1,10,30",
+        "description": "Цель новых комментариев в день",
+        "flags": [
+          "--int"
+        ]
+      },
+      {
+        "id": "interval_minutes",
+        "name": "INTERVAL_MINUTES",
+        "type": "SLIDER",
+        "default": "15,30,1440",
+        "description": "Минимальный интервал между запусками, минут",
+        "flags": [
+          "--int"
+        ]
+      },
+      {
+        "id": "schedule_start",
+        "name": "SCHEDULE_START",
+        "type": "STRING",
+        "default": "07:00",
+        "description": "Начало периода автозапуска",
+        "flags": [
+          "--internal-config"
+        ]
+      },
+      {
+        "id": "schedule_end",
+        "name": "SCHEDULE_END",
+        "type": "STRING",
+        "default": "23:00",
+        "description": "Конец периода автозапуска",
+        "flags": [
+          "--internal-config"
+        ]
+      }
+    ]
+  }
+}
