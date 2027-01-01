@@ -116,10 +116,11 @@ def get_drafts_json():
     normal = normal if isinstance(normal, list) else []
     tests = tests if isinstance(tests, list) else []
     combined = []
-    for item in normal:
+    for normal_index, item in enumerate(normal):
         if isinstance(item, dict):
             entry = dict(item)
             entry.setdefault("storage_scope", "normal")
+            entry["normal_index"] = normal_index
             combined.append(entry)
         else:
             combined.append(item)
