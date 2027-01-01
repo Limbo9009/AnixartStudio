@@ -117,24 +117,24 @@ jobs:
               collector,
               "        if str(rid) in processed_ids:\n            continue",
               """        if str(rid) in processed_ids:
-                  print(f"Пропуск релиза {rid}: уже есть в истории или черновиках")
-                  continue""",
+                      print(f"Пропуск релиза {rid}: уже есть в истории или черновиках")
+                      continue""",
               "processed release diagnostics"
           )
           collector = replace_once(
               collector,
               "            if result.get(\"code\") != 0 or not release:\n                continue",
               """            if result.get("code") != 0 or not release:
-                  print(f"Не удалось получить данные релиза {rid}: code={result.get('code') if isinstance(result, dict) else 'не-JSON'}")
-                  continue""",
+                      print(f"Не удалось получить данные релиза {rid}: code={result.get('code') if isinstance(result, dict) else 'не-JSON'}")
+                      continue""",
               "release response diagnostics"
           )
           collector = replace_once(
               collector,
               "            if not title:\n                continue",
               """            if not title:
-                  print(f"У релиза {rid} отсутствует название")
-                  continue""",
+                      print(f"У релиза {rid} отсутствует название")
+                      continue""",
               "missing title diagnostics"
           )
 
