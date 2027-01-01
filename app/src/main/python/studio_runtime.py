@@ -949,8 +949,11 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
                 reason = "Кандидаты получены, но не прошли проверки истории, данных релиза или источников."
             else:
                 reason = "Сборщик не нашёл кандидатов. Проверьте разделы «Интересное» и «Обсуждаемое»."
+            api_events = json.loads(get_api_diagnostics_json()).get("events", [])
+            api_summary = json.dumps(api_events[-80:], ensure_ascii=False, indent=2)
             result = {"status": "error",
-                      "message": reason + ("\n\nДиагностика:\n" + "\n".join(lines[-12:]) if lines else ""),
+                      "message": reason + ("\n\nДиагностика:\n" + "\n".join(lines[-12:]) if lines else "")
+                                 + "\n\nAPI-запросы (без токенов и параметров URL):\n" + api_summary,
                       "stage": stage,
                       "elapsed_seconds": round(time.monotonic() - started, 1)}
             attempt.update({"status": "no_draft", "stage": stage,
@@ -983,8 +986,11 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
                         "error": type(exc).__name__ + ": " + str(exc)[:500],
                         "diagnostic": diagnostic})
         _write(TEST_LAST_ATTEMPT_FILE, attempt)
+        api_events = json.loads(get_api_diagnostics_json()).get("events", [])
+        api_summary = json.dumps(api_events[-80:], ensure_ascii=False, indent=2)
         return json.dumps({"status": "error",
-                           "message": "Ошибка на этапе «" + stage + "»: " + type(exc).__name__ + ": " + str(exc)[:500],
+                           "message": "Ошибка на этапе «" + stage + "»: " + type(exc).__name__ + ": " + str(exc)[:500]
+                                      + "\\n\\nAPI-запросы (без токенов и параметров URL):\\n" + api_summary,
                            "elapsed_seconds": round(time.monotonic() - started, 1)}, ensure_ascii=False)
     finally:
         collector.DRAFTS_FILE, collector.HISTORY_FILE = old_drafts, old_history
