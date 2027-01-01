@@ -180,6 +180,7 @@ _DOH_DNS_LOCK = None
 
 def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, original_getaddrinfo):
     """Resolve Anixart API hosts through HTTPS DNS if Android's resolver fails."""
+    import socket
     import time
     import threading
     global _DOH_DNS_LOCK
