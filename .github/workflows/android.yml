@@ -308,6 +308,21 @@ jobs:
           with patch.object(studio_runtime, 'configure_bot'), patch.object(bot, 'gemini', FakeGemini()), patch('requests.post', return_value=FakeLangSearch()):
               connection = json.loads(studio_runtime.test_connections('x', 'x', 'x', 'x'))
               assert connection['status'] == 'ok', connection
+          calls = []
+          def fake_api_request(method, url, *args, **kwargs):
+              calls.append((method, url, kwargs.get('headers', {}).get('Host')))
+              if 'api.anixart.tv' in url:
+                  raise OSError('NameResolutionError: Failed to resolve api.anixart.tv')
+              return {'status': 200, 'url': url, 'host': kwargs.get('headers', {}).get('Host')}
+          failover = studio_runtime._request_with_anixart_dns_failover(
+              fake_api_request, 'GET',
+              'https://api.anixart.tv/release/20929?extended_mode=True&token=secret'
+          )
+          assert failover['status'] == 200
+          assert 'api.anixsekai.com/release/20929' in failover['url']
+          assert failover['host'] == 'api.anixsekai.com'
+          assert len(calls) == 2, calls
+          print('Anixart request DNS failover smoke test passed')
           print('Modules, API connection checks, safe automation defaults and credential-free backup passed')
           PY
       - name: Set up JDK 17
