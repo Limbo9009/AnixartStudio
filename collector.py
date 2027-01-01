@@ -210,8 +210,10 @@ def collect_releases(anixart, max_new=None):
             _diag_checkpoint("collector:pause:end")
 
         except bot.ServiceError:
+            _diag_checkpoint("release:service_error", release_id=rid, error_type="ServiceError")
             raise
         except Exception as e:
+            _diag_checkpoint("release:error", release_id=rid, error_type=type(e).__name__)
             print("Ошибка релиза", rid, repr(e))
 
     _diag_checkpoint("collect:end", added=added, tried=tried)
