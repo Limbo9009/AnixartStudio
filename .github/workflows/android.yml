@@ -164,7 +164,7 @@ jobs:
           bot = "\n".join(source_lines) + "\n"
 
           # Bounded LangSearch pipeline and progress events from the reviewed Claude patch.
-          bot = "import time\\n" + bot
+          bot = "import time\n" + bot
           bot = replace_once(
               bot,
               "LAST_SOURCES = []",
