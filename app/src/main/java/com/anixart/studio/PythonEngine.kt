@@ -8,11 +8,13 @@ import com.chaquo.python.android.AndroidPlatform
 import java.util.concurrent.Executors
 
 object PythonEngine {
+    // Separate lightweight reads so slow network work cannot block screen refreshes.
     private val executor = Executors.newSingleThreadExecutor()
+    private val readExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun check(context: Context, onResult: (String) -> Unit) {
-        executor.execute {
+        readExecutor.execute {
             val result = try {
                 if (!Python.isStarted()) {
                     Python.start(AndroidPlatform(context.applicationContext))
@@ -28,7 +30,7 @@ object PythonEngine {
         }
     }
     fun loadData(context: Context, kind: String, onResult: (String) -> Unit) {
-        executor.execute {
+        readExecutor.execute {
             val result = try {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
                 val module = Python.getInstance().getModule("studio_runtime")
@@ -110,16 +112,28 @@ object PythonEngine {
         }
     }
 
+    private fun executeRead(context: Context, onResult: (String) -> Unit, action: (com.chaquo.python.PyObject) -> String) {
+        readExecutor.execute {
+            val result = try {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(context.applicationContext))
+                action(Python.getInstance().getModule("studio_runtime"))
+            } catch (error: Exception) {
+                "Ошибка чтения: ${error.javaClass.simpleName}: ${error.message ?: "без подробностей"}"
+            }
+            mainHandler.post { onResult(result) }
+        }
+    }
+
     fun getDashboard(context: Context, onResult: (String) -> Unit) {
-        executeRuntime(context, onResult) { module -> module.callAttr("dashboard_json").toString() }
+        executeRead(context, onResult) { module -> module.callAttr("dashboard_json").toString() }
     }
 
     fun getSchedulePlan(context: Context, onResult: (String) -> Unit) {
-        executeRuntime(context, onResult) { module -> module.callAttr("get_schedule_plan_json").toString() }
+        executeRead(context, onResult) { module -> module.callAttr("get_schedule_plan_json").toString() }
     }
 
     fun getConfig(context: Context, onResult: (String) -> Unit) {
-        executeRuntime(context, onResult) { module -> module.callAttr("get_config_json").toString() }
+        executeRead(context, onResult) { module -> module.callAttr("get_config_json").toString() }
     }
 
     fun updateConfig(context: Context, json: String, onResult: (String) -> Unit) {
