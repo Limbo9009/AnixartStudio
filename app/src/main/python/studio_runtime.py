@@ -567,44 +567,88 @@ TEST_DRAFTS_FILE = os.path.join(APP_DIR, "test_drafts.json")
 TEST_HISTORY_FILE = os.path.join(APP_DIR, "test_history.json")
 
 
+TEST_LAST_ATTEMPT_FILE = os.path.join(APP_DIR, "test_last_attempt.json")
+
+
 def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearch_key):
-    configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+    """Generate an isolated test draft and return actionable diagnostics."""
     import bot
     import collector
-    # Reuse the production release selection and Gemini/LangSearch generation pipeline,
-    # but redirect collector persistence to test-only files.
+    import contextlib
+    import io
+    import time
+
+    started = time.monotonic()
+    stage = "подключение к сервисам"
+    log = io.StringIO()
     old_drafts, old_history = collector.DRAFTS_FILE, collector.HISTORY_FILE
+    attempt = {"started_at": datetime.now().astimezone().isoformat(),
+               "status": "running", "stage": stage}
+    _write(TEST_LAST_ATTEMPT_FILE, attempt)
     try:
+        configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+        stage = "синхронизация истории комментариев профиля"
+        attempt["stage"] = stage
+        _write(TEST_LAST_ATTEMPT_FILE, attempt)
         collector.DRAFTS_FILE = TEST_DRAFTS_FILE
         collector.HISTORY_FILE = TEST_HISTORY_FILE
-        _sync_profile_comments_to_history(bot.anixart, TEST_HISTORY_FILE)
-        before = collector.load_json(TEST_DRAFTS_FILE)
-        before_ids = {str(item.get("id")) for item in before if isinstance(item, dict)}
-        added = collector.collect_releases(bot.anixart, max_new=1)
+        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            _sync_profile_comments_to_history(bot.anixart, TEST_HISTORY_FILE)
+            before = collector.load_json(TEST_DRAFTS_FILE)
+            before_ids = {str(item.get("id")) for item in before if isinstance(item, dict)}
+            stage = "поиск релизов и подготовка комментария"
+            attempt["stage"] = stage
+            _write(TEST_LAST_ATTEMPT_FILE, attempt)
+            added = collector.collect_releases(bot.anixart, max_new=1)
         drafts = collector.load_json(TEST_DRAFTS_FILE)
         created = next((item for item in reversed(drafts)
                         if isinstance(item, dict) and str(item.get("id")) not in before_ids
                         and str(item.get("comment") or "").strip()), None)
+        diagnostic = log.getvalue()[-5000:]
         if not created:
-            return json.dumps({
-                "status": "error",
-                "message": (
-                    "Anixart не вернул новый подходящий релиз для теста. "
-                    "Это не означает, что все тайтлы уже обработаны: попробуй ещё раз позже "
-                    "или проверь доступность разделов «Интересное» и «Обсуждаемое»."
-                ),
-            }, ensure_ascii=False)
+            lines = [line.strip() for line in diagnostic.splitlines() if line.strip()]
+            if any("Исследование не удалось" in line for line in lines):
+                reason = "Релизы найдены, но исследование или генерация комментария не прошли."
+            elif any("Ошибка источника" in line or "Ошибка случайного поиска" in line for line in lines):
+                reason = "Ошибка при получении кандидатов из Anixart. Подробности ниже."
+            elif any("кандидатов=" in line for line in lines):
+                reason = "Кандидаты получены, но не прошли проверки истории, данных релиза или источников."
+            else:
+                reason = "Сборщик не нашёл кандидатов. Проверьте разделы «Интересное» и «Обсуждаемое»."
+            result = {"status": "error",
+                      "message": reason + ("\n\nДиагностика:\n" + "\n".join(lines[-12:]) if lines else ""),
+                      "stage": stage,
+                      "elapsed_seconds": round(time.monotonic() - started, 1)}
+            attempt.update({"status": "no_draft", "stage": stage,
+                            "finished_at": datetime.now().astimezone().isoformat(),
+                            "elapsed_seconds": result["elapsed_seconds"], "diagnostic": diagnostic})
+            _write(TEST_LAST_ATTEMPT_FILE, attempt)
+            return json.dumps(result, ensure_ascii=False)
         import uuid
         test_id = uuid.uuid4().hex
         created["test_id"] = test_id
         created["test_status"] = "generated"
         collector.save_json(TEST_DRAFTS_FILE, drafts)
-        return json.dumps({"status": "ok", "test_id": test_id, "title": created.get("title", "Без названия"),
-                           "comment": created.get("comment", ""), "release_id": created.get("id"),
-                           "added": int(added or 0)}, ensure_ascii=False)
+        result = {"status": "ok", "test_id": test_id, "title": created.get("title", "Без названия"),
+                  "comment": created.get("comment", ""), "release_id": created.get("id"),
+                  "added": int(added or 0), "elapsed_seconds": round(time.monotonic() - started, 1)}
+        attempt.update({"status": "ok", "stage": "готово",
+                        "finished_at": datetime.now().astimezone().isoformat(),
+                        "elapsed_seconds": result["elapsed_seconds"], "release_id": created.get("id")})
+        _write(TEST_LAST_ATTEMPT_FILE, attempt)
+        return json.dumps(result, ensure_ascii=False)
+    except Exception as exc:
+        diagnostic = log.getvalue()[-5000:]
+        attempt.update({"status": "error", "stage": stage,
+                        "finished_at": datetime.now().astimezone().isoformat(),
+                        "error": type(exc).__name__ + ": " + str(exc)[:500],
+                        "diagnostic": diagnostic})
+        _write(TEST_LAST_ATTEMPT_FILE, attempt)
+        return json.dumps({"status": "error",
+                           "message": "Ошибка на этапе «" + stage + "»: " + type(exc).__name__ + ": " + str(exc)[:500],
+                           "elapsed_seconds": round(time.monotonic() - started, 1)}, ensure_ascii=False)
     finally:
         collector.DRAFTS_FILE, collector.HISTORY_FILE = old_drafts, old_history
-
 
 def publish_test_comment(gemini_key, anixart_login, anixart_password, langsearch_key, test_id):
     configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
