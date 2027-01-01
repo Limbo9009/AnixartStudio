@@ -542,8 +542,38 @@ class MainActivity : AppCompatActivity() {
             .setMessage("Бот выберет случайный релиз Anixart и сгенерирует комментарий. Тестовые записи хранятся отдельно от обычных черновиков и дневного счётчика.")
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сгенерировать") { _, _ ->
-                Toast.makeText(this, "Выбираю релиз и генерирую комментарий…", Toast.LENGTH_LONG).show()
+                val progressDialog = AlertDialog.Builder(this)
+                    .setTitle("Генерация тестового комментария")
+                    .setMessage("Запускаю Python и подключаюсь к Anixart…")
+                    .setCancelable(false)
+                    .create()
+                progressDialog.show()
+                val progressHandler = Handler(Looper.getMainLooper())
+                val progressPoll = object : Runnable {
+                    override fun run() {
+                        if (!progressDialog.isShowing || isFinishing || isDestroyed) return
+                        PythonEngine.getTestAttempt(this@MainActivity) { statusRaw ->
+                            if (!progressDialog.isShowing || isFinishing || isDestroyed) return@getTestAttempt
+                            try {
+                                val status = org.json.JSONObject(statusRaw)
+                                if (status.optString("status") == "running") {
+                                    progressDialog.setMessage(status.optString("stage", "Выполняется…") + "\nПожалуйста, подождите.")
+                                    progressHandler.postDelayed(this, 1000)
+                                } else if (status.optString("stage").isNotBlank()) {
+                                    progressDialog.setMessage(status.optString("stage"))
+                                } else {
+                                    progressHandler.postDelayed(this, 1000)
+                                }
+                            } catch (_: Exception) {
+                                progressHandler.postDelayed(this, 1000)
+                            }
+                        }
+                    }
+                }
+                progressHandler.post(progressPoll)
                 PythonEngine.generateTestComment(this, credentials) { raw ->
+                    progressHandler.removeCallbacks(progressPoll)
+                    if (progressDialog.isShowing) progressDialog.dismiss()
                     if (!raw.trimStart().startsWith("{")) {
                         val networkError = raw.contains("ConnectionError", true) ||
                             raw.contains("NameResolutionError", true) ||
