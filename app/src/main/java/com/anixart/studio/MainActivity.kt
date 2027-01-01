@@ -559,9 +559,12 @@ class MainActivity : AppCompatActivity() {
                                 if (status.optString("status") == "running") {
                                     progressDialog.setMessage(status.optString("stage", "Выполняется…") + "\nПожалуйста, подождите.")
                                     progressHandler.postDelayed(this, 1000)
-                                } else if (status.optString("stage").isNotBlank()) {
-                                    progressDialog.setMessage(status.optString("stage"))
                                 } else {
+                                    if (status.optString("stage").isNotBlank()) {
+                                        progressDialog.setMessage(status.optString("stage"))
+                                    }
+                                    // Keep checking until the generation callback returns; the file can still
+                                    // contain the previous attempt during the first moments of a new run.
                                     progressHandler.postDelayed(this, 1000)
                                 }
                             } catch (_: Exception) {
