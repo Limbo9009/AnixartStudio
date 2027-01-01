@@ -113,15 +113,8 @@ jobs:
               random.shuffle(candidates)""",
               "candidate diagnostics"
           )
-          bot = replace_once(
-              bot,
-              """    japanese_queries = [
-              f'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期',
-              f'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期',
-              f'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期',
-              f'"{title}" アニメ化 公式発表 続編'
-          ]""",
-              """    japanese_queries = [
+          import re
+          japanese_block = """    japanese_queries = [
               f'site:{domain} "{name}" アニメ化 OR 続編 OR 第2期 OR 制作決定'
               for name in search_names[:4]
               for domain in (
@@ -132,9 +125,15 @@ jobs:
           ] + [
               f'"{name}" アニメ化 公式発表 続編 第2期'
               for name in search_names[:4]
-          ]""",
-              "expanded Japanese source searches"
+          ]"""
+          bot, replacements = re.subn(
+              r"(?ms)^    japanese_queries = \\[\\n.*?^    \\]",
+              japanese_block,
+              bot,
+              count=1
           )
+          if replacements != 1:
+              raise SystemExit("Could not replace Japanese query block safely")
 
           import ast
           tree = ast.parse(bot)
