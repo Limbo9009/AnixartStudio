@@ -274,7 +274,7 @@ jobs:
                   return {'candidates': [{'content': {'parts': [{'text': 'ok'}]}}]}
           with patch('requests.post', return_value=FakeResponse()) as post:
               config = types.GenerateContentConfig(temperature=0.3, system_instruction='Russian only')
-              result = genai.Client(api_key='test-key').models.generate_content(model='test-model', contents='ping', config=config)
+              result = genai.Client(api_key='[REDACTED]').models.generate_content(model='test-model', contents='ping', config=config)
               assert result.text == 'ok'
               assert post.call_args.kwargs['params']['key'] == 'test-key'
               body = post.call_args.kwargs['json']
