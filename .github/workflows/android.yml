@@ -308,15 +308,33 @@ jobs:
           with patch.object(studio_runtime, 'configure_bot'), patch.object(bot, 'gemini', FakeGemini()), patch('requests.post', return_value=FakeLangSearch()):
               connection = json.loads(studio_runtime.test_connections('x', 'x', 'x', 'x'))
               assert connection['status'] == 'ok', connection
-          class FakeDohResponse:
-              def raise_for_status(self):
+          import json as json_module
+          class FakeTlsSocket:
+              def sendall(self, data):
+                  assert b'GET /dns-query?' in data
+                  assert b'\\r\\nHost: cloudflare-dns.com\\r\\n' in data
+              def close(self):
                   pass
-              def json(self):
-                  return {'Answer': [{'type': 1, 'data': '203.0.113.10', 'TTL': 60}]}
+          class FakeSSLContext:
+              def wrap_socket(self, raw_socket, server_hostname):
+                  assert server_hostname == 'cloudflare-dns.com'
+                  return raw_socket
+          class FakeHTTPResponse:
+              status = 200
+              def __init__(self, sock):
+                  self.sock = sock
+              def begin(self):
+                  pass
+              def read(self):
+                  return json_module.dumps({
+                      'Answer': [{'type': 1, 'data': '203.0.113.10', 'TTL': 60}]
+                  }).encode('utf-8')
           def fake_numeric_resolver(address, port, family, socktype, proto, flags):
               assert address == '203.0.113.10'
               return [(family or 2, socktype or 1, proto or 6, '', (address, port))]
-          with patch('requests.get', return_value=FakeDohResponse()):
+          with patch('socket.create_connection', return_value=FakeTlsSocket()), \\
+               patch('ssl.create_default_context', return_value=FakeSSLContext()), \\
+               patch('http.client.HTTPResponse', FakeHTTPResponse):
               doh_results = studio_runtime._resolve_anixart_with_doh(
                   'api.anixart.tv', 443, 0, 1, 6, 0, fake_numeric_resolver
               )
