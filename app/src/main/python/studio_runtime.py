@@ -639,8 +639,16 @@ def update_config_json(raw):
 SCHEDULE_STATE_FILE = os.path.join(APP_DIR, "schedule_state.json")
 
 def _schedule_identity(config, now):
+    from datetime import timedelta
+    start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
+    end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
+    start_minute = start_dt.hour * 60 + start_dt.minute
+    end_minute = end_dt.hour * 60 + end_dt.minute
+    schedule_date = now.date()
+    if start_minute > end_minute and now.hour * 60 + now.minute <= end_minute:
+        schedule_date -= timedelta(days=1)
     return {
-        "date": now.date().isoformat(),
+        "date": schedule_date.isoformat(),
         "start": config["schedule_start"],
         "end": config["schedule_end"],
         "minimum_target": int(config["daily_target"]),
