@@ -374,6 +374,7 @@ def clear_api_diagnostics():
 def _install_anixart_dns_failover():
     """Install failover at requests.Session.request so every library endpoint uses it."""
     import requests
+    import time
     session_class = requests.sessions.Session
     if getattr(session_class, "_studio_dns_failover_installed", False):
         return
