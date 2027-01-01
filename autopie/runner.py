@@ -64,7 +64,7 @@ def main():
         c = required_credentials()
         runtime.update_config({
             "auto_collect_enabled": True,
-            "auto_publish_enabled": env("AUTO_PUBLISH", "false").lower() == "true",
+            "auto_publish_enabled": env("AUTO_PUBLISH", "true").lower() == "true",
             "daily_target": max(1, min(int(env("DAILY_TARGET", "1")), 96)),
             "daily_limit": max(1, min(int(env("DAILY_LIMIT", "96")), 96)),
             "minimum_interval_minutes": max(15, min(int(env("INTERVAL_MINUTES", "15")), 1440)),
