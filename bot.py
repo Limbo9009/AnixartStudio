@@ -81,7 +81,7 @@ def init_clients():
 LAST_SOURCES = []
 
 # Ограничения поиска. Бесплатный тариф LangSearch: 1 запрос/с, 60/мин, 1000/сутки.
-MAX_SEARCH_QUERIES = 12
+MAX_SEARCH_QUERIES = 15
 LANGSEARCH_MIN_INTERVAL = 1.1
 _last_search_at = 0.0
 
