@@ -86,25 +86,71 @@ def update_config(changes):
 def dashboard():
     drafts = _read(DRAFTS_FILE, [])
     history = _read(HISTORY_FILE, [])
+    test_drafts = _read(TEST_DRAFTS_FILE, [])
+    test_history = _read(TEST_HISTORY_FILE, [])
+    drafts = drafts if isinstance(drafts, list) else []
+    history = history if isinstance(history, list) else []
+    test_drafts = test_drafts if isinstance(test_drafts, list) else []
+    test_history = test_history if isinstance(test_history, list) else []
+    all_drafts = drafts + test_drafts
+    all_history = history + test_history
     return {
         "config": get_config(),
-        "draft_count": len(drafts) if isinstance(drafts, list) else 0,
-        "history_count": len(history) if isinstance(history, list) else 0,
-        "published_count": sum(1 for item in drafts if isinstance(item, dict) and item.get("published_at")) if isinstance(drafts, list) else 0,
-        "drafts": drafts[-100:] if isinstance(drafts, list) else [],
-        "history": history[-100:] if isinstance(history, list) else [],
+        "draft_count": len(all_drafts),
+        "history_count": len(all_history),
+        "published_count": sum(1 for item in all_drafts if isinstance(item, dict) and item.get("published_at")),
+        "drafts": all_drafts[-100:],
+        "history": all_history[-100:],
+        "normal_draft_count": len(drafts),
+        "test_draft_count": len(test_drafts),
+        "normal_history_count": len(history),
+        "test_history_count": len(test_history),
         "storage_dir": APP_DIR,
     }
 
 
 def get_drafts_json():
-    value = _read(DRAFTS_FILE, [])
-    return json.dumps(value if isinstance(value, list) else [], ensure_ascii=False)
+    """Return normal and test drafts together, without changing either stored file."""
+    normal = _read(DRAFTS_FILE, [])
+    tests = _read(TEST_DRAFTS_FILE, [])
+    normal = normal if isinstance(normal, list) else []
+    tests = tests if isinstance(tests, list) else []
+    combined = []
+    for item in normal:
+        if isinstance(item, dict):
+            entry = dict(item)
+            entry.setdefault("storage_scope", "normal")
+            combined.append(entry)
+        else:
+            combined.append(item)
+    for item in tests:
+        if isinstance(item, dict):
+            entry = dict(item)
+            entry["storage_scope"] = "test"
+            combined.append(entry)
+    return json.dumps(combined, ensure_ascii=False)
 
 
 def get_history_json():
-    value = _read(HISTORY_FILE, [])
-    return json.dumps(value if isinstance(value, list) else [], ensure_ascii=False)
+    """Return normal and test history together, retaining their separate storage."""
+    normal = _read(HISTORY_FILE, [])
+    tests = _read(TEST_HISTORY_FILE, [])
+    normal = normal if isinstance(normal, list) else []
+    tests = tests if isinstance(tests, list) else []
+    combined = []
+    for item in normal:
+        if isinstance(item, dict):
+            entry = dict(item)
+            entry.setdefault("storage_scope", "normal")
+            combined.append(entry)
+        else:
+            combined.append(item)
+    for item in tests:
+        if isinstance(item, dict):
+            entry = dict(item)
+            entry["storage_scope"] = "test"
+            combined.append(entry)
+    return json.dumps(combined, ensure_ascii=False)
 
 
 def get_config_json():
@@ -504,6 +550,8 @@ def export_backup_json():
         "config": get_config(),
         "drafts": _read(DRAFTS_FILE, []),
         "history": _read(HISTORY_FILE, []),
+        "test_drafts": _read(TEST_DRAFTS_FILE, []),
+        "test_history": _read(TEST_HISTORY_FILE, []),
     }, ensure_ascii=False, indent=2)
 
 PUBLISH_STATE_FILE = os.path.join(APP_DIR, "publish_state.json")
