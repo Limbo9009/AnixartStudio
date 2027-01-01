@@ -158,7 +158,7 @@
         "id": "auto_publish",
         "name": "AUTO_PUBLISH",
         "type": "BOOLEAN",
-        "defaultBoolean": false,
+        "defaultBoolean": true,
         "description": "Автоматически публиковать готовые комментарии. По умолчанию выключено."
       },
       {
