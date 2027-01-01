@@ -67,7 +67,7 @@ def main():
             "auto_publish_enabled": env("AUTO_PUBLISH", "false").lower() == "true",
             "daily_target": max(1, min(int(env("DAILY_TARGET", "10")), 30)),
             "daily_limit": 30,
-            "minimum_interval_minutes": max(15, min(int(env("INTERVAL_MINUTES", "30")), 1440)),
+            "minimum_interval_minutes": max(15, min(int(env("INTERVAL_MINUTES", "15")), 1440)),
             "schedule_start": env("SCHEDULE_START", "07:00"),
             "schedule_end": env("SCHEDULE_END", "23:00"),
         })
