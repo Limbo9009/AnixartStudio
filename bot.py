@@ -348,7 +348,9 @@ def generate_comment(title, description):
                     relevant = bool(words) and words[0] in surface_words
                 else:
                     matched = sum(1 for word in words if word in surface_words)
-                    required = max(2, int(len(words) * 0.75 + 0.999))
+                    # Смягчаем совпадение для длинных русских названий:
+                    # достаточно 60% значимых слов, но не менее двух.
+                    required = max(2, int(len(words) * 0.60 + 0.999))
                     relevant = matched >= required
 
             if not relevant:
@@ -392,7 +394,12 @@ def generate_comment(title, description):
         "sport-express.net",
         "ixbt.games",
         "lenta.ru",
-        "kinoafisha.info"
+        "kinoafisha.info",
+        # Дополнительные редакционные площадки; факты всё равно проверяет Gemini.
+        "dtf.ru",
+        "metaratings.ru",
+        "animeon.life",
+        "kinoryad.ru"
     }
 
     def source_tier(source):
@@ -754,10 +761,14 @@ def generate_comment(title, description):
         "", "неизвестно", "unknown", "не удалось установить",
         "не подтверждено", "нет данных"
     )
-    if unknown_continuation and not interesting_fact_value:
+    # Музыка, авторы, история публикации и другие новые детали тоже считаются
+    # интересным фактом. Не требуем отдельного заполнения interesting_fact,
+    # если Gemini уже указал конкретную new_information.
+    new_information = str(research_result.get("new_information") or "").strip()
+    if unknown_continuation and not interesting_fact_value and not new_information:
         raise RuntimeError(
-            "Комментарий отклонён: не найдено подтверждённого продолжения первоисточника "
-            "или интересного факта"
+            "Комментарий отклонён: не найдено подтверждённого продолжения "
+            "или конкретной новой детали"
         )
 
     # READER_VALUE_GATE_V3: требуем конкретную деталь сверх описания карточки.
