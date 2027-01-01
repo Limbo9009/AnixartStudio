@@ -106,12 +106,16 @@ class _Models:
                 if value is not None:
                     body[target] = _json_value(value)
         url = "https://generativelanguage.googleapis.com/v1beta/models/{0}:generateContent".format(model)
-        response = requests.post(
-            url,
-            params={"key": self.api_key},
-            json=body,
-            timeout=20,
-        )
+        try:
+            response = requests.post(
+                url,
+                params={"key": self.api_key},
+                json=body,
+                timeout=20,
+            )
+        except requests.RequestException as exc:
+            # Не передаём наружу URL с API-ключом из текста requests exception.
+            raise RuntimeError("Gemini: сетевая ошибка " + type(exc).__name__) from None
         if response.status_code >= 400:
             detail = response.text[:500]
             raise (errors.ClientError if response.status_code < 500 else errors.ServerError)("Gemini HTTP {0}: {1}".format(response.status_code, detail), code=response.status_code, response=response)
