@@ -811,7 +811,25 @@ def _scheduled_slot(config, now):
         key = str(int(offset))
         record = results.get(key, {})
         status = record.get("status") if isinstance(record, dict) else None
-        if status in ("completed", "running", "missed"):
+        if status == "running":
+            try:
+                started_at = datetime.fromisoformat(record.get("started_at", ""))
+                if now - started_at > __import__("datetime").timedelta(minutes=20):
+                    attempts = int(record.get("attempts", 1))
+                    results[key] = {
+                        "status": "error", "attempts": attempts,
+                        "retry_at": now.isoformat(),
+                        "reason": "Предыдущий процесс завершился до записи результата",
+                        "updated_at": now.isoformat(),
+                    }
+                    _write(SCHEDULE_STATE_FILE, state)
+                    record = results[key]
+                    status = "error"
+                else:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        if status in ("completed", "missed"):
             continue
         if status == "error":
             attempts = int(record.get("attempts", 1)) if isinstance(record, dict) else 1
