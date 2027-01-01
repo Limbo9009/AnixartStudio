@@ -15,8 +15,8 @@ HISTORY_FILE = os.path.join(os.path.expanduser("~"), "processed_releases.json")
 DEFAULT_CONFIG = {
     "auto_collect_enabled": False,
     "auto_publish_enabled": False,
-    "daily_target": 25,
-    "daily_limit": 30,
+    "daily_target": 1,
+    "daily_limit": 96,
     "minimum_interval_minutes": 5,
     "schedule_start": "07:00",
     "schedule_end": "23:00",
@@ -69,8 +69,8 @@ def update_config(changes):
     target = int(config["daily_target"])
     limit = int(config["daily_limit"])
     interval = int(config["minimum_interval_minutes"])
-    if not 1 <= target <= 999 or not 1 <= limit <= 999 or target > limit:
-        raise ValueError("Daily minimum and maximum must be between 1 and 999; minimum cannot exceed maximum")
+    if not 1 <= target <= 96 or not 1 <= limit <= 96 or target > limit:
+        raise ValueError("Daily minimum and maximum must be between 1 and 96; minimum cannot exceed maximum")
     if not 1 <= interval <= 1440:
         raise ValueError("Minimum interval must be between 1 and 1440 minutes")
     for key in ("schedule_start", "schedule_end"):
