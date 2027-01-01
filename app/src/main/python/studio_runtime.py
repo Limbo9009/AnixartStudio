@@ -199,29 +199,30 @@ def _set_anixart_api_base(bot, base_url):
         if session is not None:
             session.headers["Host"] = host
             # Retry a request against the alternate host if DNS fails after login.
-            original_request = session.request
-            primary_host = host
-            fallback_host = "api.anixart.tv" if primary_host != "api.anixart.tv" else "api.anixsekai.com"
-
-            def resilient_request(method, url, *request_args, **request_kwargs):
-                try:
-                    return original_request(method, url, *request_args, **request_kwargs)
-                except Exception as exc:
-                    if not _is_dns_resolution_error(exc):
-                        raise
-                    from urllib.parse import urlsplit, urlunsplit
-                    parts = urlsplit(str(url))
-                    if parts.hostname != primary_host:
-                        raise
-                    netloc = fallback_host + ((":" + str(parts.port)) if parts.port else "")
-                    fallback_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
-                    fallback_kwargs = dict(request_kwargs)
-                    fallback_headers = dict(fallback_kwargs.get("headers") or {})
-                    fallback_headers["Host"] = fallback_host
-                    fallback_kwargs["headers"] = fallback_headers
-                    return original_request(method, fallback_url, *request_args, **fallback_kwargs)
-
-            session.request = resilient_request
+            if callable(getattr(session, "request", None)):
+                original_request = session.request
+                primary_host = host
+                fallback_host = "api.anixart.tv" if primary_host != "api.anixart.tv" else "api.anixsekai.com"
+    
+                def resilient_request(method, url, *request_args, **request_kwargs):
+                    try:
+                        return original_request(method, url, *request_args, **request_kwargs)
+                    except Exception as exc:
+                        if not _is_dns_resolution_error(exc):
+                            raise
+                        from urllib.parse import urlsplit, urlunsplit
+                        parts = urlsplit(str(url))
+                        if parts.hostname != primary_host:
+                            raise
+                        netloc = fallback_host + ((":" + str(parts.port)) if parts.port else "")
+                        fallback_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+                        fallback_kwargs = dict(request_kwargs)
+                        fallback_headers = dict(fallback_kwargs.get("headers") or {})
+                        fallback_headers["Host"] = fallback_host
+                        fallback_kwargs["headers"] = fallback_headers
+                        return original_request(method, fallback_url, *request_args, **fallback_kwargs)
+    
+                session.request = resilient_request
 
     api_class.__init__ = configured_init
 
