@@ -163,6 +163,164 @@ jobs:
           source_lines.insert(trusted_line, "    trusted_media.update(" + repr(extra_media) + ")")
           bot = "\n".join(source_lines) + "\n"
 
+          # Bounded LangSearch pipeline and progress events from the reviewed Claude patch.
+          bot = "import time\\n" + bot
+          bot = replace_once(
+              bot,
+              "LAST_SOURCES = []",
+              """LAST_SOURCES = []
+
+          # LangSearch free-tier protection and UI diagnostics.
+          MAX_SEARCH_QUERIES = 12
+          LANGSEARCH_MIN_INTERVAL = 1.1
+          _last_search_at = 0.0
+          ON_EVENT = None
+          PROGRESS_PREFIX = ""
+
+          class ServiceError(RuntimeError):
+              pass
+
+          def report(event, **fields):
+              if ON_EVENT:
+                  if event == "progress":
+                      fields["text"] = PROGRESS_PREFIX + fields["text"]
+                  ON_EVENT(event, **fields)
+
+          def langsearch_request(request):
+              global _last_search_at
+              import json
+              import time
+              from urllib.error import HTTPError
+              from urllib.request import urlopen
+              for attempt in (1, 2):
+                  wait = _last_search_at + LANGSEARCH_MIN_INTERVAL - time.monotonic()
+                  if wait > 0:
+                      time.sleep(wait)
+                  _last_search_at = started = time.monotonic()
+                  try:
+                      with urlopen(request, timeout=20) as response:
+                          result = json.loads(response.read().decode("utf-8"))
+                      if str(result.get("code")) != "200":
+                          raise RuntimeError("LangSearch: " + str(result.get("message", "ошибка ответа")))
+                  except Exception as exc:
+                      status = exc.code if isinstance(exc, HTTPError) else None
+                      report("langsearch_error", status=status, error_type=type(exc).__name__,
+                             elapsed_seconds=round(time.monotonic() - started, 2))
+                      if status == 429 and attempt == 1:
+                          time.sleep(5)
+                          continue
+                      if status in (401, 403, 429):
+                          raise ServiceError("LangSearch HTTP " + str(status) + ": проверьте ключ или квоту") from None
+                      raise
+                  report("langsearch_end", elapsed_seconds=round(time.monotonic() - started, 2))
+                  return result
+          """,
+              "bounded LangSearch support"
+          )
+          bot = replace_once(
+              bot,
+              "from urllib.request import Request, urlopen",
+              "from urllib.request import Request",
+              "remove direct LangSearch urlopen import"
+          )
+          bot = replace_once(
+              bot,
+              """        try:
+                      with urlopen(request, timeout=45) as response:
+                          result = json.loads(response.read().decode("utf-8"))
+                  except Exception as e:
+                      raise RuntimeError(
+                          f"Ошибка LangSearch: {type(e).__name__}: {e}"
+                      ) from e
+
+                  if str(result.get("code")) != "200":
+                      raise RuntimeError(
+                          "LangSearch вернул ошибку: " +
+                          str(result.get("message", "неизвестная ошибка"))
+                      )""",
+              """        try:
+                      result = langsearch_request(request)
+                  except ServiceError:
+                      raise
+                  except Exception as e:
+                      failed_in_row += 1
+                      if failed_in_row >= 3:
+                          raise ServiceError("LangSearch не отвечает: " + type(e).__name__) from None
+                      continue
+                  failed_in_row = 0""",
+              "replace unbounded LangSearch request"
+          )
+          bot = replace_once(
+              bot,
+              "    found = {}",
+              """    official_markers = ("site:mashle.pw", "site:aniplex.co.jp",
+                              "site:a1p.jp", "site:gachiakuta-anime.com")
+              def query_priority(query):
+                  if query.startswith(official_markers):
+                      return 0
+                  if not query.startswith("site:"):
+                      return 1
+                  quoted = query.split('"')
+                  japanese = len(quoted) > 1 and re.search(r"[\\u3040-\\u30ff\\u3400-\\u9fff]", quoted[1])
+                  return 2 if japanese else 3
+              queries = sorted(queries, key=query_priority)[:MAX_SEARCH_QUERIES]
+              found = {}
+              failed_in_row = 0""",
+              "prioritize and cap LangSearch queries"
+          )
+          bot = replace_once(
+              bot,
+              "    for query in queries:",
+              """    for number, query in enumerate(queries, 1):
+                  report("progress", text=f"Поиск источников: {number} из {len(queries)}")""",
+              "report search progress"
+          )
+          bot = bot.replace("        time.sleep(0.5)\\n", "")
+
+          # Bound collector work between releases and propagate service/quota failures.
+          collector = replace_once(
+              collector,
+              "    added = 0",
+              """    added = 0
+              tried = 0
+              max_tries = remaining * 5
+              deadline = time.monotonic() + remaining * 240""",
+              "collector attempt and time budgets"
+          )
+          collector = replace_once(
+              collector,
+              """              if str(rid) in processed_ids:
+                      continue
+
+                  try:""",
+              """              if str(rid) in processed_ids:
+                      continue
+                  if tried >= max_tries or time.monotonic() >= deadline:
+                      print(f"Остановка по лимиту: проверено релизов: {tried}.")
+                      break
+                  tried += 1
+                  bot.PROGRESS_PREFIX = f"Релиз {tried} из {max_tries}. "
+                  bot.report("progress", text="Получаю данные релиза")
+
+                  try:""",
+              "collector progress and deadline"
+          )
+          collector = collector.replace(
+              "            except Exception as e:\\n                print(\\n                    \"Исследование не удалось",
+              "            except bot.ServiceError:\\n                raise\\n            except Exception as e:\\n                print(\\n                    \"Исследование не удалось",
+              1
+          )
+          collector = replace_once(
+              collector,
+              """              except Exception as e:
+                      print("Ошибка релиза", rid, repr(e))""",
+              """              except bot.ServiceError:
+                      raise
+                  except Exception as e:
+                      print("Ошибка релиза", rid, repr(e))""",
+              "propagate service errors out of collector"
+          )
+
           bot_path.write_text(bot, encoding="utf-8")
           collector_path.write_text(collector, encoding="utf-8")
           print("Applied bilingual title matching, source diagnostics and official Spirit Circle domain")
