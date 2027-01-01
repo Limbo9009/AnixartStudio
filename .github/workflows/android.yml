@@ -1,4 +1,5 @@
 name: Build Android APK
+# Rebuild after API DNS failover and copyable test diagnostics fixes.
 
 on:
   push:
