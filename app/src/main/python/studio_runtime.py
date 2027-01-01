@@ -380,6 +380,30 @@ def clear_api_diagnostics():
     return get_api_diagnostics_json()
 
 
+def _last_collector_checkpoint_text():
+    """Return the latest collector checkpoint without exposing request secrets."""
+    try:
+        events = json.loads(get_api_diagnostics_json()).get("events", [])
+        checkpoint = next(
+            (item for item in reversed(events)
+             if item.get("event") == "collector_checkpoint"),
+            None,
+        )
+        if checkpoint is None:
+            return ""
+        safe = {
+            key: checkpoint.get(key)
+            for key in ("stage", "release_id", "attempt", "result_count",
+                        "error_type", "added", "tried")
+            if checkpoint.get(key) is not None
+        }
+        return "\\nПоследняя контрольная точка сборщика: " + json.dumps(
+            safe, ensure_ascii=False
+        )
+    except Exception:
+        return ""
+
+
 def _install_anixart_dns_failover():
     """Install failover at requests.Session.request so every library endpoint uses it."""
     import requests
@@ -1210,6 +1234,7 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
             api_summary = json.dumps(api_events[-80:], ensure_ascii=False, indent=2)
             result = {"status": "error",
                       "message": reason + ("\n\nДиагностика:\n" + "\n".join(lines[-12:]) if lines else "")
+                                 + _last_collector_checkpoint_text()
                                  + "\n\nAPI-запросы (без токенов и параметров URL):\n" + api_summary,
                       "stage": stage,
                       "elapsed_seconds": round(time.monotonic() - started, 1)}
@@ -1247,6 +1272,7 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
         api_summary = json.dumps(api_events[-80:], ensure_ascii=False, indent=2)
         return json.dumps({"status": "error",
                            "message": "Ошибка на этапе «" + stage + "»: " + type(exc).__name__ + ": " + str(exc)[:500]
+                                       + _last_collector_checkpoint_text()
                                       + "\\n\\nAPI-запросы (без токенов и параметров URL):\\n" + api_summary,
                            "elapsed_seconds": round(time.monotonic() - started, 1)}, ensure_ascii=False)
     finally:
