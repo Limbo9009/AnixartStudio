@@ -289,11 +289,11 @@ jobs:
           )
           collector = replace_once(
               collector,
-              """              if str(rid) in processed_ids:
+              """        if str(rid) in processed_ids:
                       continue
 
                   try:""",
-              """              if str(rid) in processed_ids:
+              """        if str(rid) in processed_ids:
                       continue
                   if tried >= max_tries or time.monotonic() >= deadline:
                       print(f"Остановка по лимиту: проверено релизов: {tried}.")
@@ -312,9 +312,9 @@ jobs:
           )
           collector = replace_once(
               collector,
-              """              except Exception as e:
+              """        except Exception as e:
                       print("Ошибка релиза", rid, repr(e))""",
-              """              except bot.ServiceError:
+              """        except bot.ServiceError:
                       raise
                   except Exception as e:
                       print("Ошибка релиза", rid, repr(e))""",
