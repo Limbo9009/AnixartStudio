@@ -173,6 +173,87 @@ def _is_dns_resolution_error(error):
     ))
 
 
+
+_DOH_DNS_CACHE = {}
+_DOH_DNS_LOCK = None
+
+
+def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, original_getaddrinfo):
+    """Resolve Anixart API hosts through HTTPS DNS if Android's resolver fails."""
+    import time
+    import threading
+    global _DOH_DNS_LOCK
+    if _DOH_DNS_LOCK is None:
+        _DOH_DNS_LOCK = threading.RLock()
+    now = time.monotonic()
+    with _DOH_DNS_LOCK:
+        cached = _DOH_DNS_CACHE.get(host)
+        if cached and cached[0] > now:
+            addresses = cached[1]
+        else:
+            addresses = []
+            import requests
+            providers = (
+                ("https://cloudflare-dns.com/dns-query", "application/dns-json"),
+                ("https://dns.google/resolve", "application/json"),
+            )
+            for endpoint, accept in providers:
+                try:
+                    response = requests.get(
+                        endpoint, params={"name": host, "type": "A"},
+                        headers={"Accept": accept}, timeout=5
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                    addresses = [
+                        item.get("data") for item in payload.get("Answer", [])
+                        if item.get("type") == 1 and item.get("data")
+                    ]
+                    if addresses:
+                        ttl = min(
+                            [int(item.get("TTL", 60)) for item in payload.get("Answer", [])
+                             if item.get("type") == 1] or [60]
+                        )
+                        _DOH_DNS_CACHE[host] = (now + max(15, min(ttl, 300)), addresses)
+                        break
+                except Exception:
+                    continue
+            if not addresses:
+                raise socket.gaierror("HTTPS DNS lookup failed for " + host)
+    results = []
+    for address in addresses:
+        try:
+            results.extend(original_getaddrinfo(
+                address, port, family, socktype, proto, flags
+            ))
+        except OSError:
+            continue
+    if not results:
+        raise socket.gaierror("HTTPS DNS returned no usable addresses for " + host)
+    return results
+
+
+def _install_anixart_doh_resolver():
+    """Add HTTPS DNS fallback for Anixart hosts without changing other lookups."""
+    import socket
+    if getattr(socket, "_studio_anixart_doh_installed", False):
+        return
+    original_getaddrinfo = socket.getaddrinfo
+
+    def resilient_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        try:
+            return original_getaddrinfo(host, port, family, type, proto, flags)
+        except socket.gaierror:
+            normalized = str(host).strip("[]").lower()
+            if normalized not in ("api.anixart.tv", "api.anixsekai.com"):
+                raise
+            return _resolve_anixart_with_doh(
+                normalized, port, family, type, proto, flags, original_getaddrinfo
+            )
+
+    socket.getaddrinfo = resilient_getaddrinfo
+    socket._studio_anixart_doh_installed = True
+
 def _request_with_anixart_dns_failover(request_callable, method, url, *args, **kwargs):
     """Retry the same API request against the alternate Anixart host on DNS failure."""
     from urllib.parse import urlsplit, urlunsplit
@@ -233,6 +314,7 @@ def _set_anixart_api_base(bot, base_url):
     host = parsed.hostname
     if not host:
         raise RuntimeError("Некорректный адрес API Anixart: " + str(base_url))
+    _install_anixart_doh_resolver()
     _install_anixart_dns_failover()
     setattr(api_class, "API_URL", base_url)
     original_init = getattr(api_class, "_studio_original_init", None)
