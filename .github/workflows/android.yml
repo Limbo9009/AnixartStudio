@@ -113,6 +113,54 @@ jobs:
               random.shuffle(candidates)""",
               "candidate diagnostics"
           )
+          bot = replace_once(
+              bot,
+              """    japanese_queries = [
+              f'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期',
+              f'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期',
+              f'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期',
+              f'"{title}" アニメ化 公式発表 続編'
+          ]""",
+              """    japanese_queries = [
+              f'site:{domain} "{name}" アニメ化 OR 続編 OR 第2期 OR 制作決定'
+              for name in search_names[:4]
+              for domain in (
+                  "natalie.mu", "oricon.co.jp", "mantan-web.jp",
+                  "dengekionline.com", "animeanime.jp", "animatetimes.com",
+                  "famitsu.com", "thetv.jp", "lisani.jp", "spice.eplus.jp"
+              )
+          ] + [
+              f'"{name}" アニメ化 公式発表 続編 第2期'
+              for name in search_names[:4]
+          ]""",
+              "expanded Japanese source searches"
+          )
+
+          import ast
+          tree = ast.parse(bot)
+          source_lines = bot.splitlines()
+          trusted_line = None
+          for node in ast.walk(tree):
+              targets = []
+              if isinstance(node, ast.Assign):
+                  targets = [target.id for target in node.targets if isinstance(target, ast.Name)]
+              elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                  targets = [node.target.id]
+              if "trusted_media" in targets:
+                  trusted_line = node.end_lineno
+                  break
+          if trusted_line is None:
+              raise SystemExit("Missing trusted_media source list")
+          extra_media = {
+              "natalie.mu", "oricon.co.jp", "mantan-web.jp",
+              "dengekionline.com", "animeanime.jp", "animatetimes.com",
+              "famitsu.com", "thetv.jp", "lisani.jp", "spice.eplus.jp",
+              "av.watch.impress.co.jp", "news.mynavi.jp", "prtimes.jp",
+              "atpress.ne.jp", "eeo.today"
+          }
+          source_lines.insert(trusted_line, "    trusted_media.update(" + repr(extra_media) + ")")
+          bot = "\\n".join(source_lines) + "\\n"
+
           bot_path.write_text(bot, encoding="utf-8")
           collector_path.write_text(collector, encoding="utf-8")
           print("Applied bilingual title matching, source diagnostics and official Spirit Circle domain")
@@ -215,6 +263,20 @@ jobs:
           backup = json.loads(studio_runtime.export_backup_json())
           assert backup['format'] == 'anixart-studio-backup-v1'
           assert 'credentials' not in backup
+          old_test_drafts = studio_runtime._read(studio_runtime.TEST_DRAFTS_FILE, [])
+          old_test_history = studio_runtime._read(studio_runtime.TEST_HISTORY_FILE, [])
+          try:
+              studio_runtime._write(studio_runtime.TEST_DRAFTS_FILE, [{'id': 777001, 'title': 'Persistence smoke test', 'comment': 'saved', 'test_status': 'generated'}])
+              studio_runtime._write(studio_runtime.TEST_HISTORY_FILE, [{'id': 777001, 'source': 'test_smoke'}])
+              visible_drafts = json.loads(studio_runtime.get_drafts_json())
+              visible_history = json.loads(studio_runtime.get_history_json())
+              assert any(x.get('id') == 777001 and x.get('storage_scope') == 'test' for x in visible_drafts)
+              assert any(x.get('id') == 777001 and x.get('storage_scope') == 'test' for x in visible_history)
+              assert json.loads(studio_runtime.dashboard_json())['test_draft_count'] == 1
+              assert 'test_drafts' in json.loads(studio_runtime.export_backup_json())
+          finally:
+              studio_runtime._write(studio_runtime.TEST_DRAFTS_FILE, old_test_drafts)
+              studio_runtime._write(studio_runtime.TEST_HISTORY_FILE, old_test_history)
           from types import SimpleNamespace
           from unittest.mock import patch
           class FakeGemini:
