@@ -408,12 +408,12 @@ jobs:
               '            _diag_checkpoint("anixart:get_release_info:start", release_id=rid)\n            result = anixart.get_release_info(release_id=rid)\n            _diag_checkpoint("anixart:get_release_info:end", release_id=rid)',
               "release detail checkpoints")
           collector = replace_once(collector,
-              '                    draft["comment"] = clean_comment(',
-              '                    _diag_checkpoint("comment_generation:start", release_id=rid)\n                    draft["comment"] = clean_comment(',
+              'draft["comment"] = clean_comment(',
+              '_diag_checkpoint("comment_generation:start", release_id=rid)\n                    draft["comment"] = clean_comment(',
               "comment generation start checkpoint")
           collector = replace_once(collector,
-              '                drafts.append(draft)',
-              '                _diag_checkpoint("comment_generation:end", release_id=rid)\n                drafts.append(draft)',
+              'drafts.append(draft)',
+              '_diag_checkpoint("comment_generation:end", release_id=rid)\n            drafts.append(draft)',
               "comment generation end checkpoint")
           collector = replace_once(collector,
               '            save_json(DRAFTS_FILE, drafts)',
