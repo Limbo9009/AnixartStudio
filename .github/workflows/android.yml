@@ -312,7 +312,7 @@ jobs:
           class FakeTlsSocket:
               def sendall(self, data):
                   assert b'GET /dns-query?' in data
-                  assert b'\\r\\nHost: cloudflare-dns.com\\r\\n' in data
+                  assert b'\r\nHost: cloudflare-dns.com\r\n' in data
               def close(self):
                   pass
           class FakeSSLContext:
