@@ -1,0 +1,695 @@
+import sys
+sys.path.append("/data/data/com.termux/files/home/anixart.py/src")
+import time
+import random
+from anixart import Anixart
+from google import genai
+
+# ====== ЗАМЕНИ ЭТИ ТРИ СТРОКИ ======
+GEMINI_KEY = ""
+ANIXART_LOGIN = ""
+ANIXART_PASSWORD = ""
+
+# Реальные ID релизов
+RELEASE_IDS = [20576]
+
+# ====== ИНИЦИАЛИЗАЦИЯ ======
+gemini = None
+anixart = None
+
+def init_clients():
+    global gemini, anixart
+    gemini = genai.Client(api_key=GEMINI_KEY)
+    anixart = Anixart()
+    anixart.login(login=ANIXART_LOGIN, password=ANIXART_PASSWORD)
+    anixart.session.headers["User-Agent"] = (
+        "AnixartApp/10.5-26101718 (Android 9; SDK 28; x86_64; ROG ASUS AI2201_B; ru)"
+    )
+    print("Клиенты инициализированы")
+
+
+
+LAST_SOURCES = []
+
+# Ограничения поиска. Бесплатный тариф LangSearch: 1 запрос/с, 60/мин, 1000/сутки.
+MAX_SEARCH_QUERIES = 12
+LANGSEARCH_MIN_INTERVAL = 1.1
+_last_search_at = 0.0
+
+ON_EVENT = None        # обработчик прогресса и диагностики, задаёт приложение
+PROGRESS_PREFIX = ""   # "Релиз 2 из 5. ", задаёт collector
+
+
+class ServiceError(RuntimeError):
+    """Сбой ключа, квоты или сервиса: пробовать другие релизы бесполезно."""
+
+
+def report(event, **fields):
+    if ON_EVENT:
+        if event == "progress":
+            fields["text"] = PROGRESS_PREFIX + fields["text"]
+        ON_EVENT(event, **fields)
+
+
+def langsearch_request(request):
+    """Один запрос к LangSearch с паузой под лимит и понятными ошибками."""
+    global _last_search_at
+    import json
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
+    for attempt in (1, 2):
+        wait = _last_search_at + LANGSEARCH_MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_search_at = started = time.monotonic()
+        try:
+            with urlopen(request, timeout=20) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            if str(result.get("code")) != "200":
+                raise RuntimeError(
+                    "LangSearch вернул ошибку: " +
+                    str(result.get("message", "неизвестная ошибка"))
+                )
+        except Exception as e:
+            status = e.code if isinstance(e, HTTPError) else None
+            report("langsearch_error", status=status, error_type=type(e).__name__,
+                   elapsed_seconds=round(time.monotonic() - started, 2))
+            if status == 429 and attempt == 1:
+                time.sleep(5)
+                continue
+            if status == 429:
+                raise ServiceError("LangSearch HTTP 429: исчерпан лимит запросов") from e
+            if status in (401, 403):
+                raise ServiceError(f"LangSearch HTTP {status}: проверьте ключ") from e
+            raise
+        report("langsearch_end", elapsed_seconds=round(time.monotonic() - started, 2))
+        return result
+
+
+def generate_comment(title, description):
+    """Ищет релевантные материалы и передаёт их Gemini для анализа."""
+    import os
+    import json
+    import time
+    import re
+    from pathlib import Path
+    from urllib.request import Request
+    from google.genai import types
+
+    global LAST_SOURCES
+    LAST_SOURCES = []
+
+    def normalize(value):
+        value = (value or "").lower()
+        value = re.sub(r"[^\w]+", " ", value, flags=re.UNICODE)
+        return " ".join(value.split())
+
+    title_key = normalize(title)
+
+    aliases = {
+        normalize("Гостиница Окко"): [
+            "Гостиница Окко",
+            "Waka Okami wa Shougakusei",
+            "Okko's Inn",
+            "若おかみは小学生"
+        ],
+        normalize("Красная Шапочка и дорожное убийство"): [
+            "Красная Шапочка и дорожное убийство",
+            "Akazukin, Tabi no Tochuu de Shitai to Deau"
+        ]
+    }
+
+    if "магия и мускулы" in title_key:
+        aliases[title_key] = [
+            "Mashle",
+            "Mashle: Magic and Muscles",
+            "マッシュル"
+        ]
+
+    # GACHIAKUTA_ALIASES_V1
+    if "гачиаку" in title_key:
+        aliases[title_key] = [
+            "Гачиакута",
+            "Gachiakuta",
+            "ガチアクタ"
+        ]
+
+    search_names = aliases.get(title_key, [title])
+
+    key = os.environ.get("LANGSEARCH_API_KEY")
+    if not key:
+        env_file = Path.home() / ".config/langsearch.env"
+        if env_file.exists():
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line.startswith("LANGSEARCH_API_KEY="):
+                    key = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+
+    if not key:
+        raise RuntimeError("Не найден LANGSEARCH_API_KEY")
+
+    if title_key in aliases:
+        queries = [
+            f'"{name}" anime official website official announcement sequel season'
+            for name in search_names
+        ]
+    else:
+        queries = [
+            f'"{title}" официальный анонс продолжения новый сезон количество серий',
+            f'"{title}" первоисточник манга манхва маньхуа ранобэ веб-новелла глава после аниме',
+            f'"{title}" с какой главы читать мангу после последнего сезона аниме',
+            f'"{title}" anime adaptation manga chapter where season ends source',
+            f'"{title}" anime sequel next season official announcement source'
+        ]
+
+    # JAPANESE_MEDIA_SEARCH_V1
+    # Дополнительный поиск по японским новостным изданиям и издательствам.
+    japanese_queries = [
+        f'site:natalie.mu/comic "{title}" アニメ化 OR 続編 OR 第2期',
+        f'site:oricon.co.jp "{title}" アニメ化 OR 続編 OR 第2期',
+        f'site:dengekionline.com "{title}" アニメ化 OR 続編 OR 第2期',
+        f'"{title}" アニメ化 公式発表 続編'
+    ]
+
+    for japanese_query in japanese_queries:
+        if japanese_query not in queries:
+            queries.append(japanese_query)
+
+    # Поиск объявлений на сайтах крупных японских издательств.
+    publisher_queries = [
+        f'site:shueisha.co.jp "{title}" アニメ化 OR 続編',
+        f'site:kodansha.co.jp "{title}" アニメ化 OR 続編',
+        f'site:shogakukan.co.jp "{title}" アニメ化 OR 続編',
+        f'site:group.kadokawa.co.jp "{title}" アニメ化 OR 続編'
+    ]
+
+    for publisher_query in publisher_queries:
+        if publisher_query not in queries:
+            queries.append(publisher_query)
+
+    # Официальный поиск по новостям Гачиакуты.
+    if "гачиаку" in title_key:
+        gachiakuta_queries = [
+            'site:gachiakuta-anime.com/news ガチアクタ 第2期 2027',
+            'site:gachiakuta-anime.com ガチアクタ 続編 公式'
+        ]
+        for query_item in gachiakuta_queries:
+            if query_item not in queries:
+                queries.append(query_item)
+
+    # MASHLE_OFFICIAL_SEARCH_V1
+    # Отдельный поиск по официальным сайтам проекта.
+    if "магия и мускулы" in title_key:
+        official_queries = [
+            'site:mashle.pw/news/ マッシュル 第3期 2027年1月9日',
+            'site:aniplex.co.jp/lineup/mashle-3rd/ マッシュル 2027',
+            'site:a1p.jp/works/mashle-03/ マッシュル'
+        ]
+        for official_query in official_queries:
+            if official_query not in queries:
+                queries.append(official_query)
+
+    # Не больше MAX_SEARCH_QUERIES запросов на релиз: сначала официальные сайты
+    # и общий поиск, затем site:-запросы с японским названием.
+    official_markers = ("site:mashle.pw", "site:aniplex.co.jp",
+                        "site:a1p.jp", "site:gachiakuta-anime.com")
+
+    def query_priority(query):
+        if query.startswith(official_markers):
+            return 0
+        if not query.startswith("site:"):
+            return 1
+        quoted = query.split('"')
+        japanese = len(quoted) > 1 and re.search(r"[\u3040-\u30ff\u3400-\u9fff]", quoted[1])
+        return 2 if japanese else 3
+
+    queries = sorted(queries, key=query_priority)[:MAX_SEARCH_QUERIES]
+    found = {}
+    failed_in_row = 0
+
+    for number, query in enumerate(queries, 1):
+        report("progress", text=f"Поиск источников: {number} из {len(queries)}")
+        payload = {
+            "query": query,
+            "count": 5,
+            "contents": {"text": True},
+            "freshness": "noLimit"
+        }
+
+        request = Request(
+            "https://api.langsearch.com/v1/web-search",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Authorization": "Bearer " + key,
+                "Content-Type": "application/json"
+            },
+            method="POST"
+        )
+
+        try:
+            result = langsearch_request(request)
+        except ServiceError:
+            raise
+        except Exception as e:
+            # Один неудачный запрос не отменяет релиз, три подряд отменяют запуск.
+            failed_in_row += 1
+            if failed_in_row >= 3:
+                raise ServiceError(
+                    f"LangSearch не отвечает: {type(e).__name__}: {e}"
+                ) from e
+            continue
+        failed_in_row = 0
+
+        pages = (
+            result.get("data", {})
+            .get("webPages", {})
+            .get("value", [])
+        )
+
+        for page in pages:
+            url = page.get("url")
+            page_text = page.get("text") or ""
+            page_title = page.get("name") or ""
+
+            if not url or not page_text.strip():
+                continue
+
+            combined = normalize(page_title + " " + url + " " + page_text)
+
+            if title_key in aliases:
+                relevant = any(
+                    normalize(name) in combined
+                    for name in search_names
+                )
+            else:
+                words = [
+                    word for word in normalize(title).split()
+                    if len(word) >= 4
+                ]
+                matched = sum(1 for word in words if word in combined)
+                minimum_matches = 1 if len(words) == 1 else 2
+                relevant = bool(words) and matched >= max(
+                    minimum_matches,
+                    int(len(words) * 0.65 + 0.999)
+                )
+
+            if not relevant:
+                continue
+
+            if url not in found:
+                found[url] = {
+                    "title": page_title,
+                    "url": url,
+                    "date": page.get("datePublished", ""),
+                    "text": page_text[:4500]
+                }
+
+    from urllib.parse import urlparse
+
+    official_domains = {
+        "mashle.pw",
+        "a1p.jp",
+        "aniplex.co.jp",
+        "gachiakuta-anime.com",
+        "shueisha.co.jp",
+        "mangaplus.shueisha.co.jp",
+        "viz.com",
+        "kodansha.co.jp",
+        "shogakukan.co.jp",
+        "kadokawa.co.jp",
+        "group.kadokawa.co.jp"
+    }
+
+    trusted_media = {
+        "animenewsnetwork.com",
+        "crunchyroll.com",
+        "oricon-group.com",
+        "oricon.co.jp",
+        "mantan-web.jp",
+        "natalie.mu",
+        "dengekionline.com"
+    }
+
+    def source_tier(source):
+        host = urlparse(source["url"]).netloc.lower()
+        if host.startswith("www."):
+            host = host[4:]
+
+        if any(host == d or host.endswith("." + d) for d in official_domains):
+            return 0
+        if any(host == d or host.endswith("." + d) for d in trusted_media):
+            return 1
+        return None
+
+    # SOURCE_QUALITY_FILTER_V2
+    # Исключаем каталоги, справочники, главные страницы и карточки товаров.
+    def is_catalog_or_product_page(source):
+        url = source["url"].lower()
+        title_text = source["title"].lower()
+        parsed_url = urlparse(url)
+        path_part = parsed_url.path.lower()
+        host = parsed_url.netloc.lower()
+
+        # Исключаем страницы-списки новостей, а не отдельные публикации.
+        if path_part.rstrip("/") == "/news":
+            query = parsed_url.query.lower()
+            if "page=" in query or "tag=" in query:
+                return True
+        if host.startswith("www."):
+            host = host[4:]
+
+        blocked_paths = (
+            "/titles/",
+            "/comic/products/",
+            "/products/",
+            "/books/",
+            "/book/",
+            "/catalog/",
+            "/items/",
+            "/item/",
+            "/anime/",
+            "/featured/",
+            "/tag/",
+            "/tags/",
+            "/category/",
+            "/categories/",
+            "/gallery/",
+            "/galleries/",
+            "/images/",
+            "/videos/",
+            "/video/"
+        )
+
+        blocked_title_terms = (
+            "製品詳細",
+            "商品詳細",
+            "既刊・関連作品一覧",
+            "関連作品一覧",
+            "コミックス一覧",
+            "単行本一覧",
+            "product details",
+            "volume list",
+            "manga volumes"
+        )
+
+        if not path_part or path_part == "/":
+            return True
+
+        if any(part in path_part for part in blocked_paths):
+            return True
+
+        if any(term in title_text for term in blocked_title_terms):
+            return True
+
+        # Для издательств оставляем только страницы новостей и пресс-релизов.
+        publisher_domains = (
+            "shueisha.co.jp",
+            "mangaplus.shueisha.co.jp",
+            "viz.com",
+            "kodansha.co.jp",
+            "shogakukan.co.jp",
+            "kadokawa.co.jp",
+            "group.kadokawa.co.jp"
+        )
+
+        is_publisher = any(
+            host == domain or host.endswith("." + domain)
+            for domain in publisher_domains
+        )
+
+        if is_publisher:
+            allowed_news_paths = (
+                "/news/",
+                "/news/",
+                "/topics/",
+                "/release/",
+                "/press/",
+                "/information/"
+            )
+            if not any(part in path_part for part in allowed_news_paths):
+                return True
+
+        return False
+
+    # В Gemini передаются новости, официальные объявления и публикации СМИ.
+    sources = [
+        source for source in found.values()
+        if source_tier(source) is not None
+        and not is_catalog_or_product_page(source)
+    ]
+
+    # SOURCE_DEDUP_V2
+    # Убираем только технические параметры и якоря.
+    # Идентификаторы публикаций, например ?id=123, сохраняем.
+    from urllib.parse import parse_qsl, urlencode
+
+    unique_sources = {}
+    for source in sources:
+        parsed = urlparse(source["url"])
+        kept_params = [
+            (key, value)
+            for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+            if not key.lower().startswith("utm_")
+            and key.lower() not in ("ref", "place", "ref_cd")
+        ]
+        clean_url = parsed._replace(
+            query=urlencode(kept_params),
+            fragment=""
+        ).geturl().rstrip("/")
+
+        if clean_url not in unique_sources:
+            unique_sources[clean_url] = source
+
+    sources = list(unique_sources.values())
+
+    # Сначала публикации с явными признаками анонса продолжения.
+    continuation_terms = (
+        "第2期", "第3期", "続編", "制作決定",
+        "放送決定", "2027年放送", "second season",
+        "third season", "season 2", "season 3",
+        "sequel", "second cour"
+    )
+
+    def continuation_priority(source):
+        text = (
+            source["title"] + " " +
+            source["url"] + " " +
+            source.get("text", "")
+        ).lower()
+        return 0 if any(
+            term.lower() in text
+            for term in continuation_terms
+        ) else 1
+
+    sources.sort(key=lambda source: (
+        source_tier(source),
+        continuation_priority(source)
+    ))
+    sources = sources[:12]
+
+    LAST_SOURCES = [
+        {
+            "title": source["title"],
+            "url": source["url"],
+            "date": source["date"]
+        }
+        for source in sources
+    ]
+
+    # Комментарий без источников collector всё равно отбрасывает:
+    # не тратим на него запрос Gemini.
+    if not sources:
+        raise RuntimeError("Нет доверенных источников по релизу")
+
+    research = json.dumps(sources, ensure_ascii=False, indent=2)
+
+    prompt = f"""
+Ты — исследователь аниме и первоисточников. Подготовь короткий, естественный комментарий на русском языке для зрителя Anixart.
+
+Тайтл: {title}
+Описание каталога: {description}
+Найденные материалы и источники:
+{research}
+
+СНАЧАЛА ПРОВЕДИ ФАКТИЧЕСКУЮ ПРОВЕРКУ:
+1. Установи, сколько сезонов и серий уже вышло. Различай сезоны, фильмы, OVA, специальные выпуски и продолжения; не считай их автоматически отдельными сезонами.
+2. Установи статус следующего сезона: официально анонсирован, подтверждено производство, дата выхода объявлена, либо продолжение пока не подтверждено. Не путай анонс с началом производства.
+3. САМОЕ ВАЖНОЕ — найди первоисточник и продолжение после всех вышедших сезонов: манга, манхва, маньхуа, ранобэ или веб-новелла. Если адаптация закончилась на конкретном месте, укажи точную главу/том/часть, с которой разумно продолжить чтение.
+4. Перед указанием главы проверь, что она соответствует именно концу последнего вышедшего сезона, а не предыдущего сезона или другому изданию. Учитывай пропуски, перестановки, объединение и изменение событий при адаптации. Если адаптация охватывает несколько томов или расходится с первоисточником, объясни это себе и не выдавай сомнительную главу за точную.
+5. Найди один интересный, проверяемый факт о произведении, авторах, создании или адаптации, если такой факт действительно подтверждён источниками.
+
+ПРИОРИТЕТ ИСТОЧНИКОВ:
+- Сначала официальные сайты аниме, издателей, журналов, авторов и правообладателей.
+- Затем надёжные профильные издания и базы, если их сведения можно сопоставить.
+- Проверяй содержание найденных публикаций, а не только заголовки и сниппеты.
+- Различай официальные сведения, редакционные справки и пользовательские обсуждения.
+- Не используй слухи, фанатские догадки и пересказы без подтверждения как доказательство.
+- Если источники расходятся, отметь неопределённость. Не выбирай удобную версию без оснований.
+
+СТРОГИЙ ЗАПРЕТ НА ВЫДУМЫВАНИЕ:
+- Не придумывай число сезонов или серий, даты, анонсы, статус производства, названия первоисточника, главы, тома и факты.
+- Не называй точную главу, если найденные материалы не позволяют надёжно сопоставить финал последнего сезона с первоисточником.
+- Если глава не подтверждена, честно напиши, что точное место продолжения установить не удалось.
+- Отсутствие найденного анонса не означает отмену.
+- Не делай вывод, что продолжения не будет, только потому что новостей нет.
+- Не переноси статус манги на аниме и наоборот.
+- Не представляй будущую дату как уже состоявшуюся премьеру.
+
+ФОРМАТ РЕЗУЛЬТАТА ДЛЯ ПРОГРАММЫ:
+Верни один JSON-объект без Markdown и без текста до/после него со следующими полями:
+{
+  "released_seasons": "подтверждённое число или неизвестно",
+  "released_episodes": "подтверждённое число или неизвестно",
+  "next_season_status": "анонсирован / в производстве / дата объявлена / не подтверждён / неизвестно",
+  "source_type": "манга / манхва / маньхуа / ранобэ / веб-новелла / другое / неизвестно",
+  "continuation": "точная глава/том и короткое обоснование либо неизвестно",
+  "interesting_fact": "один проверяемый факт либо пустая строка",
+  "confidence": "high / medium / low",
+  "final_comment": "готовый комментарий"
+}
+Все значения должны быть строками. Если источников недостаточно, ставь confidence low и не заполняй пробелы догадками.
+
+ТРЕБОВАНИЯ К ГОТОВОМУ КОММЕНТАРИЮ:
+- Только русский язык, естественная речь обычного зрителя, обычно 1–3 коротких предложения.
+- Начни с самой полезной информации. В первую очередь сообщи, с какой главы можно читать продолжение после последнего сезона, если это надёжно установлено.
+- Укажи состояние следующего сезона, если оно подтверждено или важно для зрителя.
+- Добавь интересный факт только если он короткий и достоверный.
+- Пример допустимого тона: «После второго сезона продолжение можно читать с 62-й главы манги — адаптация заканчивается примерно на этом месте. Новый сезон пока официально не подтверждён, так что манга сейчас самый понятный способ узнать продолжение».
+- Не копируй пример, подстраивай формулировку под конкретное произведение.
+- Не пиши сухую сводку и не перечисляй все найденные данные подряд.
+
+БЕЗ СПОЙЛЕРОВ:
+- Не раскрывай события серий и глав, сюжетные повороты, концовки, тайны и судьбы персонажей.
+- Не пересказывай будущие сюжетные арки. Можно назвать номер главы/тома, но нельзя описывать, что в них произойдёт.
+- При малейшем сомнении убери деталь, которая может быть спойлером.
+
+ДОПОЛНИТЕЛЬНЫЕ ОГРАНИЧЕНИЯ:
+- Не вставляй ссылки, URL, названия поисковых систем или фразы «по данным источника».
+- Без мата, оскорблений, травли и искусственных ошибок.
+- Не используй шаблонные фразы вроде «поклонники с нетерпением ждут».
+- Не добавляй неподтверждённые личные впечатления от просмотра.
+- Верни JSON строго по указанной структуре. Экранируй кавычки внутри строк по правилам JSON.
+"""
+
+    import time
+    from google.genai import errors
+
+    retry_delays = (5, 10, 20)
+    for attempt in range(4):
+        report("progress", text="Gemini пишет комментарий")
+        started = time.monotonic()
+        try:
+            response = gemini.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.2)
+            )
+            report("gemini_end", elapsed_seconds=round(time.monotonic() - started, 2))
+            break
+        except errors.APIError as error:
+            status = getattr(error, "code", None)
+            report("gemini_error", status=status,
+                   elapsed_seconds=round(time.monotonic() - started, 2))
+            if status not in (429, 500, 503) or attempt == 3:
+                if status in (400, 401, 403, 404, 429, 500, 503):
+                    raise ServiceError(str(error)[:300]) from error
+                raise
+            delay = retry_delays[attempt]
+            print(
+                f"Gemini временно недоступен (HTTP {status}). "
+                f"Повтор {attempt + 2}/4 через {delay} сек.",
+                flush=True
+            )
+            time.sleep(delay)
+
+    comment = (response.text or "").strip()
+    if not comment:
+        raise RuntimeError("Gemini вернул пустой комментарий")
+
+    # FINAL_COMMENT_SAFETY_V1
+    # Не пропускаем ссылки и очевидную ненормативную лексику.
+    import re
+
+    if re.search(
+        r"(https?://|www\\.|[a-z0-9-]+\\.(com|ru|net|org|io|tv|jp)\\b)",
+        comment,
+        flags=re.IGNORECASE
+    ):
+        raise RuntimeError("Комментарий отклонён: обнаружена ссылка или адрес сайта")
+
+    forbidden_words = re.compile(
+        r"(?<!\\w)(?:"
+        r"бля(?:д|ть|тств)?\\w*|"
+        r"еба\\w*|"
+        r"ёба\\w*|"
+        r"пизд\\w*|"
+        r"хуй\\w*|"
+        r"хуе\\w*|"
+        r"мудак\\w*|"
+        r"мудил\\w*|"
+        r"урод\\w*|"
+        r"дебил\\w*|"
+        r"кретин\\w*|"
+        r"тупица|"
+        r"идиот\\w*|"
+        r"сволоч\\w*"
+        r")(?!\\w)",
+        flags=re.IGNORECASE
+    )
+
+    if forbidden_words.search(comment):
+        raise RuntimeError("Комментарий отклонён: обнаружена грубая или оскорбительная лексика")
+
+    print(f"LangSearch: найдено релевантных источников — {len(LAST_SOURCES)}")
+    print("Gemini: анализ завершён.")
+    return comment
+
+def format_personal_note(title, personal_impression):
+    if not gemini:
+        raise RuntimeError("Сначала вызови init_clients()")
+
+    prompt = f"""Оформи личное впечатление зрителя в короткую заметку.
+
+Название: {title}
+Реальное впечатление зрителя: {personal_impression}
+
+Правила:
+- Сохрани только мысли и факты, указанные зрителем.
+- Не придумывай события, эмоции, оценки и подробности.
+- Не добавляй опыт просмотра, которого зритель не описывал.
+- Напиши на русском языке, в одном или двух предложениях.
+- Если впечатление слишком короткое, не дополняй его выдумками.
+- Верни только текст заметки."""
+
+    response = gemini.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=prompt
+    )
+    return response.text.strip()
+
+
+if __name__ == "__main__":
+    init_clients()
+    # ====== ЦИКЛ ======
+    for rid in RELEASE_IDS:
+        try:
+            info = anixart.get_release_info(release_id=rid)
+            title = info.get("title_ru") or info.get("title", f"Release {rid}")
+            description = info.get("description", "")[:500]
+
+            comment = generate_comment(title, description)
+            print(f"[{rid}] {title}")
+            print(f"  → {comment}")
+
+            result = anixart.send_comment(message=comment, release_id=rid)
+            print(f"  Ответ сервера: {result}")
+
+            delay = random.randint(120, 480)
+            print(f"  Ждём {delay} сек...\n")
+            time.sleep(delay)
+
+        except Exception as e:
+            print(f"[{rid}] Ошибка: {e}")
+            time.sleep(60)
