@@ -26,29 +26,35 @@ class AutoCollectWorker(context: Context, params: WorkerParameters) : Worker(con
         }
         if (!latch.await(8, TimeUnit.MINUTES)) return Result.retry()
         if (response.startsWith("Ошибка:")) return Result.retry()
+        var continueScheduling = true
         try {
             val result = JSONObject(response)
             val added = result.optInt("added", 0)
             val config = result.optJSONObject("dashboard")?.optJSONObject("config")
+            continueScheduling = result.optString("status") != "disabled"
             if (added > 0 && config?.optBoolean("notifications_enabled", true) != false) {
-                val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    manager.createNotificationChannel(NotificationChannel("anixart_updates", "Anixart Studio", NotificationManager.IMPORTANCE_DEFAULT))
+                try {
+                    val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        manager.createNotificationChannel(NotificationChannel("anixart_updates", "Anixart Studio", NotificationManager.IMPORTANCE_DEFAULT))
+                    }
+                    val notification = NotificationCompat.Builder(applicationContext, "anixart_updates")
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle("Anixart Studio")
+                        .setContentText("Добавлено новых черновиков: $added")
+                        .setAutoCancel(true)
+                        .build()
+                    NotificationManagerCompat.from(applicationContext).notify(1001, notification)
+                } catch (_: SecurityException) {
+                    // Notification permission is optional; it must not stop scheduled work.
                 }
-                val notification = NotificationCompat.Builder(applicationContext, "anixart_updates")
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("Anixart Studio")
-                    .setContentText("Добавлено новых черновиков: $added")
-                    .setAutoCancel(true)
-                    .build()
-                NotificationManagerCompat.from(applicationContext).notify(1001, notification)
             }
-            if (result.optString("status") != "disabled") {
+        } catch (_: Exception) {
+            // Keep the chain alive. The persisted Python slot state controls retries.
+        } finally {
+            if (continueScheduling) {
                 AutoCollectScheduler.scheduleNext(applicationContext)
             }
-        } catch (_: SecurityException) {
-        } catch (_: Exception) {
-            AutoCollectScheduler.scheduleNext(applicationContext)
         }
         return Result.success()
     }
