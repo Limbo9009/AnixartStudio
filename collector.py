@@ -125,6 +125,7 @@ def collect_releases(anixart, max_new=None):
                 "description": (release.get("description") or "")[:1500],
                 "comment": "",
                 "date": today,
+                "created_at": datetime.now().astimezone().isoformat(),
                 "status": "личный каталог"
             }
 
