@@ -15,7 +15,7 @@ RELEASE_IDS = [20576]
 
 # ====== GEMINI REST API (без google-genai/cryptography) ======
 from urllib.request import Request, urlopen
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 class GeminiAPIError(RuntimeError):
     def __init__(self, code, message):
@@ -741,17 +741,23 @@ def generate_comment(title, description, alternate_titles=None):
             )
             report("gemini_end", elapsed_seconds=round(time.monotonic() - started, 2))
             break
-        except GeminiAPIError as error:
+        except (GeminiAPIError, URLError, TimeoutError) as error:
             status = getattr(error, "code", None)
-            report("gemini_error", status=status,
+            retryable = isinstance(error, (URLError, TimeoutError)) or status in (
+                408, 429, 500, 502, 503, 504
+            )
+            report("gemini_error", status=status, error_type=type(error).__name__,
                    elapsed_seconds=round(time.monotonic() - started, 2))
-            if status not in (429, 500, 503) or attempt == 3:
-                if status in (400, 401, 403, 404, 429, 500, 503):
+            if not retryable or attempt == 3:
+                if isinstance(error, GeminiAPIError) and status in (
+                    400, 401, 403, 404, 408, 429, 500, 502, 503, 504
+                ):
                     raise ServiceError(str(error)[:300]) from error
                 raise
             delay = retry_delays[attempt]
+            error_label = f"HTTP {status}" if status else type(error).__name__
             print(
-                f"Gemini временно недоступен (HTTP {status}). "
+                f"Gemini временно недоступен ({error_label}). "
                 f"Повтор {attempt + 2}/4 через {delay} сек.",
                 flush=True
             )
