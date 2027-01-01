@@ -735,9 +735,23 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     for (i in 0 until slots.length()) {
                         val item = slots.optJSONObject(i) ?: continue
-                        val status = if (item.optString("status") == "processed") "  • выполнено" else "  • ожидается"
-                        body.addView(label("${i + 1}.  ${item.optString("time")}$status", 14f, Color.WHITE),
+                        val state = item.optString("status")
+                        val status = when (state) {
+                            "completed", "processed" -> "  • выполнено"
+                            "running" -> "  • выполняется"
+                            "error" -> "  • ошибка"
+                            "missed" -> "  • упущено"
+                            "due" -> "  • время запуска"
+                            else -> "  • ожидается"
+                        }
+                        val detail = item.optString("reason")
+                        body.addView(label("${i + 1}.  ${item.optString("time")}$status", 14f,
+                            if (state == "error" || state == "missed") Color.rgb(255, 170, 140) else Color.WHITE),
                             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                        if (detail.isNotBlank()) {
+                            body.addView(label(detail, 11f, muted),
+                                LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(22) })
+                        }
                     }
                 }
                 val scroll = ScrollView(this).apply { addView(body) }
