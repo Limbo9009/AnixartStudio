@@ -346,8 +346,13 @@ def configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key):
     bot.ANIXART_PASSWORD = str(anixart_password)
     os.environ["LANGSEARCH_API_KEY"] = str(langsearch_key)
 
-    # Both domains have been observed serving the same Anixart API. Always
-    # test both explicitly; the class constant may be stale or absent.
+    # Install the HTTPS resolver BEFORE the first DNS probe. Otherwise a
+    # failing Android resolver prevents _set_anixart_api_base() from ever
+    # running, so the DoH fallback is never reached.
+    _install_anixart_doh_resolver()
+    _install_anixart_dns_failover()
+
+    # Both domains have been observed serving the same Anixart API.
     candidates = ["https://api.anixsekai.com", "https://api.anixart.tv"]
     failures = []
     for base_url in candidates:
