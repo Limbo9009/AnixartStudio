@@ -114,18 +114,20 @@ jobs:
               "candidate diagnostics"
           )
           import re
-          japanese_block = """    japanese_queries = [
-              f'site:{domain} "{name}" アニメ化 OR 続編 OR 第2期 OR 制作決定'
-              for name in search_names[:4]
-              for domain in (
-                  "natalie.mu", "oricon.co.jp", "mantan-web.jp",
-                  "dengekionline.com", "animeanime.jp", "animatetimes.com",
-                  "famitsu.com", "thetv.jp", "lisani.jp", "spice.eplus.jp"
-              )
-          ] + [
-              f'"{name}" アニメ化 公式発表 続編 第2期'
-              for name in search_names[:4]
-          ]"""
+          japanese_block = "\\n".join([
+              "    japanese_queries = [",
+              "        f'site:{domain} \\"{name}\\\" アニメ化 OR 続編 OR 第2期 OR 制作決定'",
+              "        for name in search_names[:4]",
+              "        for domain in (",
+              "            \\"natalie.mu\\", \\"oricon.co.jp\\", \\"mantan-web.jp\\",",
+              "            \\"dengekionline.com\\", \\"animeanime.jp\\", \\"animatetimes.com\\",",
+              "            \\"famitsu.com\\", \\"thetv.jp\\", \\"lisani.jp\\", \\"spice.eplus.jp\\"",
+              "        )",
+              "    ] + [",
+              "        f'\\"{name}\\" アニメ化 公式発表 続編 第2期'",
+              "        for name in search_names[:4]",
+              "    ]"
+          ])
           bot, replacements = re.subn(
               r"(?ms)^    japanese_queries = \\[\\n.*?^    \\]",
               japanese_block,
