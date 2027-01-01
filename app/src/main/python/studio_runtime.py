@@ -733,13 +733,8 @@ def get_schedule_plan_json():
         record = results.get(str(offset), {})
         status = record.get("status") if isinstance(record, dict) else None
         if status not in ("completed", "running", "error", "missed"):
-            if now > slot_dt + timedelta(minutes=grace_minutes):
-                status = "missed"
-                results[str(offset)] = {
-                    "status": "missed",
-                    "reason": "Время слота прошло, подтверждённого запуска нет",
-                    "updated_at": now.isoformat(),
-                }
+            if now > slot_dt:
+                status = "queued"
             else:
                 status = "planned" if now < slot_dt else "due"
         items.append({
@@ -758,7 +753,7 @@ def get_schedule_plan_json():
         and str(item.get("published_at", "")).startswith(today)
     )
     counts = {key: sum(1 for item in items if item["status"] == key)
-              for key in ("completed", "running", "error", "missed", "planned", "due")}
+              for key in ("completed", "running", "error", "missed", "queued", "planned", "due")}
     return json.dumps({
         "date": today,
         "start": config["schedule_start"],
@@ -774,6 +769,7 @@ def get_schedule_plan_json():
         "running_count": counts["running"],
         "error_count": counts["error"],
         "missed_count": counts["missed"],
+        "queued_count": counts["queued"],
         "published_today": published_today,
         "auto_collect_enabled": bool(config.get("auto_collect_enabled")),
         "auto_publish_enabled": bool(config.get("auto_publish_enabled")),
@@ -804,13 +800,23 @@ def _slot_datetime(config, now, offset):
 
 
 def _scheduled_slot(config, now):
+    """Run the oldest overdue slot first; never discard backlog just because the app slept."""
     state = _get_schedule_state(config, now)
     results = state.setdefault("slot_results", {})
-    grace = __import__("datetime").timedelta(minutes=int(state.get("grace_minutes", 15)))
     for offset in state.get("slots", []):
         key = str(int(offset))
         record = results.get(key, {})
         status = record.get("status") if isinstance(record, dict) else None
+
+        # Older versions marked every slot outside a 15-minute grace period as
+        # missed. These scheduler-generated misses are not user-confirmed skips.
+        if status == "missed" and isinstance(record, dict):
+            reason = str(record.get("reason", ""))
+            if reason.startswith("Время слота прошло") or reason.startswith("Пропущено: запуск не начался"):
+                results.pop(key, None)
+                record = {}
+                status = None
+
         if status == "running":
             try:
                 started_at = datetime.fromisoformat(record.get("started_at", ""))
@@ -829,6 +835,7 @@ def _scheduled_slot(config, now):
                     continue
             except (TypeError, ValueError):
                 continue
+
         if status in ("completed", "missed"):
             continue
         if status == "error":
@@ -841,16 +848,14 @@ def _scheduled_slot(config, now):
                     continue
             except (TypeError, ValueError):
                 pass
+
         scheduled_at = _slot_datetime(config, now, offset)
         if now < scheduled_at:
             continue
-        if now > scheduled_at + grace:
-            results[key] = {"status": "missed",
-                            "reason": "Пропущено: запуск не начался в допустимое окно",
-                            "updated_at": now.isoformat()}
-            _write(SCHEDULE_STATE_FILE, state)
-            continue
+        # Slots are sorted chronologically: drain the backlog oldest-first.
+        _write(SCHEDULE_STATE_FILE, state)
         return int(offset), state, "due"
+
     _write(SCHEDULE_STATE_FILE, state)
     return None, state, "not_due"
 
