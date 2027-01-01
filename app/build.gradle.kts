@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -25,7 +27,7 @@ android {
     val encodedKeystore = rootProject.file("signing/anixart-studio-debug.jks.b64")
     if (!stableKeystore.exists()) {
         stableKeystore.parentFile.mkdirs()
-        stableKeystore.writeBytes(java.util.Base64.getDecoder().decode(encodedKeystore.readText().trim()))
+        stableKeystore.writeBytes(Base64.getDecoder().decode(encodedKeystore.readText().trim()))
     }
     signingConfigs {
         create("stableDebug") {
