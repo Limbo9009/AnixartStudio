@@ -734,12 +734,46 @@ def _get_schedule_state(config, now):
     return state
 
 
+def _normalize_legacy_schedule_results(state, config, now):
+    """Correct old false-success records created before publication was verified."""
+    results = state.setdefault("slot_results", {})
+    if not config.get("auto_publish_enabled"):
+        return
+    changed = False
+    for record in results.values():
+        if not isinstance(record, dict) or record.get("status") != "completed":
+            continue
+        if record.get("published") is True:
+            continue
+        try:
+            added = int(record.get("added", 0))
+        except (TypeError, ValueError):
+            added = 0
+        if added > 0:
+            record.update({
+                "status": "error",
+                "attempts": max(1, int(record.get("attempts", 1) or 1)),
+                "retry_at": now.isoformat(),
+                "reason": "Черновик создан, но публикация не подтверждена; будет повторная попытка",
+            })
+        else:
+            record.update({
+                "status": "no_new",
+                "reason": "Новых подходящих релизов не найдено (старый запуск)",
+            })
+        changed = True
+    if changed:
+        state["slot_results"] = results
+        _write(SCHEDULE_STATE_FILE, state)
+
+
 def get_schedule_plan_json():
     """Return today's plan with truthful persisted execution states."""
     from datetime import date, datetime, timedelta
     config = get_config()
     now = datetime.now().astimezone()
     state = _get_schedule_state(config, now)
+    _normalize_legacy_schedule_results(state, config, now)
     results = state.setdefault("slot_results", {})
     start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
     start_minute = start_dt.hour * 60 + start_dt.minute
@@ -821,6 +855,7 @@ def _slot_datetime(config, now, offset):
 def _scheduled_slot(config, now):
     """Run the oldest overdue slot first; never discard backlog just because the app slept."""
     state = _get_schedule_state(config, now)
+    _normalize_legacy_schedule_results(state, config, now)
     results = state.setdefault("slot_results", {})
     for offset in state.get("slots", []):
         key = str(int(offset))
