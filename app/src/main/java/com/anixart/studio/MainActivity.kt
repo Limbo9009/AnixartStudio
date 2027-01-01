@@ -737,7 +737,7 @@ class MainActivity : AppCompatActivity() {
                         val item = slots.optJSONObject(i) ?: continue
                         val state = item.optString("status")
                         val status = when (state) {
-                            "completed", "processed" -> "  • опубликовано"
+                            "completed", "processed" -> if (plan.optBoolean("auto_publish_enabled")) "  • опубликовано" else "  • собрано"
                             "no_new" -> "  • нет новых комментариев"
                             "running" -> "  • выполняется"
                             "error" -> "  • ошибка"
