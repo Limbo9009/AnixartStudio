@@ -346,7 +346,7 @@ def _api_diagnostic(event, **fields):
     os.makedirs(APP_DIR, exist_ok=True)
     with _API_DIAGNOSTICS_LOCK:
         with open(API_DIAGNOSTICS_FILE, "a", encoding="utf-8") as stream:
-            stream.write(json.dumps(record, ensure_ascii=False) + "\\n")
+            stream.write(json.dumps(record, ensure_ascii=False) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
 
@@ -915,7 +915,18 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
     attempt = {"started_at": datetime.now().astimezone().isoformat(),
                "status": "running", "stage": stage}
     _write(TEST_LAST_ATTEMPT_FILE, attempt)
+    clear_api_diagnostics()  # в отчёте только события этого запуска
     _api_diagnostic("test_start")
+
+    def on_bot_event(event, **fields):
+        # Прогресс виден в окне генерации, остальные события сохраняются в диагностике.
+        if event == "progress":
+            attempt["stage"] = fields.get("text", "Выполняется обработка")
+            _write(TEST_LAST_ATTEMPT_FILE, attempt)
+        else:
+            _api_diagnostic(event, **fields)
+
+    bot.ON_EVENT = on_bot_event
     try:
         configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
         _api_diagnostic("stage", name="подключение к сервисам")
@@ -993,6 +1004,8 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
                                       + "\\n\\nAPI-запросы (без токенов и параметров URL):\\n" + api_summary,
                            "elapsed_seconds": round(time.monotonic() - started, 1)}, ensure_ascii=False)
     finally:
+        bot.ON_EVENT = None
+        bot.PROGRESS_PREFIX = ""
         collector.DRAFTS_FILE, collector.HISTORY_FILE = old_drafts, old_history
 
 def publish_test_comment(gemini_key, anixart_login, anixart_password, langsearch_key, test_id):
