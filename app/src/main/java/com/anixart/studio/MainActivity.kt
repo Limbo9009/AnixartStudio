@@ -507,7 +507,7 @@ class MainActivity : AppCompatActivity() {
         // Redact the session token before showing or copying diagnostics.
         val safeMessage = message.replace(
             Regex("(?i)(token=)[^&\\s'\\\"\\)]+"),
-            "$1[скрыт]"
+            "\\$1[скрыт]"
         )
         AlertDialog.Builder(this).setTitle(title)
             .setMessage(safeMessage)
