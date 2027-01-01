@@ -751,7 +751,7 @@ def get_schedule_plan_json():
         slot_dt = _slot_datetime(config, now, offset)
         record = results.get(str(offset), {})
         status = record.get("status") if isinstance(record, dict) else None
-        if status not in ("completed", "running", "error", "missed"):
+        if status not in ("completed", "no_new", "running", "error", "missed"):
             if now > slot_dt:
                 status = "queued"
             else:
@@ -772,7 +772,7 @@ def get_schedule_plan_json():
         and str(item.get("published_at", "")).startswith(today)
     )
     counts = {key: sum(1 for item in items if item["status"] == key)
-              for key in ("completed", "running", "error", "missed", "queued", "planned", "due")}
+              for key in ("completed", "no_new", "running", "error", "missed", "queued", "planned", "due")}
     return json.dumps({
         "date": today,
         "start": config["schedule_start"],
@@ -855,7 +855,7 @@ def _scheduled_slot(config, now):
             except (TypeError, ValueError):
                 continue
 
-        if status in ("completed", "missed"):
+        if status in ("completed", "no_new", "missed"):
             continue
         if status == "error":
             attempts = int(record.get("attempts", 1)) if isinstance(record, dict) else 1
@@ -953,24 +953,45 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
 
         if slot is not None:
             finished = datetime.now().astimezone()
-            if collect_error is None or published:
-                record = {"status": "completed", "started_at": now.isoformat(),
-                          "finished_at": finished.isoformat(), "added": added,
-                          "published": published}
-            else:
-                attempts = int(state.get("slot_results", {}).get(str(slot), {}).get("attempts", 1))
+            attempts = int(state.get("slot_results", {}).get(str(slot), {}).get("attempts", 1))
+            if config.get("auto_publish_enabled"):
+                if published:
+                    record = {"status": "completed", "started_at": now.isoformat(),
+                              "finished_at": finished.isoformat(), "added": added,
+                              "published": True}
+                elif collect_error or publish_error:
+                    retry_at = (finished + __import__("datetime").timedelta(minutes=3 * attempts)).isoformat()
+                    record = {"status": "error", "started_at": now.isoformat(),
+                              "finished_at": finished.isoformat(), "attempts": attempts,
+                              "retry_at": retry_at, "reason": collect_error or publish_error}
+                else:
+                    reason = ("Достигнута дневная цель сбора" if count_today >= target
+                              else "Новых подходящих релизов не найдено")
+                    record = {"status": "no_new", "started_at": now.isoformat(),
+                              "finished_at": finished.isoformat(), "added": added,
+                              "published": False, "reason": reason}
+            elif collect_error:
                 retry_at = (finished + __import__("datetime").timedelta(minutes=3 * attempts)).isoformat()
                 record = {"status": "error", "started_at": now.isoformat(),
                           "finished_at": finished.isoformat(), "attempts": attempts,
-                          "retry_at": retry_at,
-                          "reason": collect_error or publish_error or "Операция не выполнена"}
+                          "retry_at": retry_at, "reason": collect_error}
+            elif added > 0:
+                record = {"status": "completed", "started_at": now.isoformat(),
+                          "finished_at": finished.isoformat(), "added": added,
+                          "published": False}
+            else:
+                reason = ("Достигнута дневная цель сбора" if count_today >= target
+                          else "Новых подходящих релизов не найдено")
+                record = {"status": "no_new", "started_at": now.isoformat(),
+                          "finished_at": finished.isoformat(), "added": 0,
+                          "published": False, "reason": reason}
             state.setdefault("slot_results", {})[str(slot)] = record
             state.setdefault("attempted", [])
             if slot not in state["attempted"]:
                 state["attempted"].append(slot)
             _write(SCHEDULE_STATE_FILE, state)
 
-        status = "ok" if collect_error is None or published else "error"
+        status = "ok" if (published or (not config.get("auto_publish_enabled") and collect_error is None and added > 0)) else ("no_new" if collect_error is None and publish_error is None else "error")
         return json.dumps({
             "status": status, "added": added, "published": published,
             "collection_error": collect_error, "publication_error": publish_error,
