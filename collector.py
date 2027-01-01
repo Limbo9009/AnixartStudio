@@ -16,6 +16,17 @@ TIME_BUDGET_PER_DRAFT = 240  # секунд; после этого новый р
 generate_comment = bot.generate_comment
 
 
+def _diag_checkpoint(stage, **fields):
+    """Emit safe progress markers through Studio's existing diagnostics."""
+    event = {"stage": str(stage)}
+    event.update(fields)
+    try:
+        bot.report("collector_checkpoint", **event)
+    except Exception:
+        pass
+    print("COLLECTOR_CHECKPOINT " + json.dumps(event, ensure_ascii=False, default=str), flush=True)
+
+
 def clean_comment(text):
     text = re.sub(r"[^А-Яа-яЁёA-Za-z0-9 .,()«»\"']", "", text)
     return " ".join(text.split()).strip()
@@ -38,8 +49,13 @@ def save_json(path, data):
 
 
 def collect_releases(anixart, max_new=None):
+    _diag_checkpoint("collect:start", max_new=max_new)
+    _diag_checkpoint("files:load_history:start")
     history = load_json(HISTORY_FILE)
+    _diag_checkpoint("files:load_history:end", count=len(history))
+    _diag_checkpoint("files:load_drafts:start")
     drafts = load_json(DRAFTS_FILE)
+    _diag_checkpoint("files:load_drafts:end", count=len(drafts))
 
     processed_ids = {str(x.get("id")) for x in history if isinstance(x, dict)}
     processed_ids.update(
@@ -65,22 +81,28 @@ def collect_releases(anixart, max_new=None):
 
     for method_name in ("discover_interesting", "discover_discussing"):
         try:
+            _diag_checkpoint("anixart:" + method_name + ":start")
             result = getattr(anixart, method_name)()
+            _diag_checkpoint("anixart:" + method_name + ":end", result_count=len(result.get("content", [])))
             for item in result.get("content", []):
                 rid = item.get("action") if method_name == "discover_interesting" else item.get("id")
                 if rid and str(rid).isdigit():
                     candidates.append(int(rid))
         except Exception as e:
+            _diag_checkpoint("anixart:" + method_name + ":error", error_type=type(e).__name__)
             print("Ошибка источника", method_name, repr(e))
 
-    for _ in range(remaining * 3):
+    for random_attempt in range(remaining * 3):
         try:
+            _diag_checkpoint("anixart:get_random_release:start", attempt=random_attempt + 1)
             result = anixart.get_random_release(extended_mode=False)
+            _diag_checkpoint("anixart:get_random_release:end", attempt=random_attempt + 1)
             release = result.get("release") or {}
             rid = release.get("id")
             if rid:
                 candidates.append(int(rid))
         except Exception as e:
+            _diag_checkpoint("anixart:get_random_release:error", attempt=random_attempt + 1, error_type=type(e).__name__)
             print("Ошибка случайного поиска:", repr(e))
         if len(set(candidates)) >= remaining * 2:
             break
@@ -104,7 +126,9 @@ def collect_releases(anixart, max_new=None):
         bot.report("progress", text="Получаю данные релиза")
 
         try:
+            _diag_checkpoint("anixart:get_release_info:start", release_id=rid)
             result = anixart.get_release_info(release_id=rid)
+            _diag_checkpoint("anixart:get_release_info:end", release_id=rid)
             release = result.get("release") or {}
 
             if result.get("code") != 0 or not release:
@@ -130,9 +154,11 @@ def collect_releases(anixart, max_new=None):
             }
 
             try:
+                _diag_checkpoint("comment_generation:start", release_id=rid)
                 draft["comment"] = clean_comment(
                     generate_comment(title, draft["description"])
                 )
+                _diag_checkpoint("comment_generation:end", release_id=rid)
 
                 if not draft["comment"]:
                     raise RuntimeError("Получен пустой комментарий")
@@ -151,8 +177,10 @@ def collect_releases(anixart, max_new=None):
                 )
 
             except bot.ServiceError:
+                _diag_checkpoint("comment_generation:service_error", release_id=rid, error_type="ServiceError")
                 raise
             except Exception as e:
+                _diag_checkpoint("comment_generation:error", release_id=rid, error_type=type(e).__name__)
                 print(
                     "Исследование не удалось. Релиз не отмечен обработанным:",
                     repr(e)
@@ -168,18 +196,25 @@ def collect_releases(anixart, max_new=None):
             processed_ids.add(actual_id)
             added += 1
 
+            _diag_checkpoint("files:save_drafts:start", release_id=actual_id)
             save_json(DRAFTS_FILE, drafts)
+            _diag_checkpoint("files:save_drafts:end", release_id=actual_id)
+            _diag_checkpoint("files:save_history:start", release_id=actual_id)
             save_json(HISTORY_FILE, history)
+            _diag_checkpoint("files:save_history:end", release_id=actual_id)
 
             print(f"{added}. {title} | ID {actual_id} | {draft['source']}")
 
+            _diag_checkpoint("collector:pause:start")
             time.sleep(1)
+            _diag_checkpoint("collector:pause:end")
 
         except bot.ServiceError:
             raise
         except Exception as e:
             print("Ошибка релиза", rid, repr(e))
 
+    _diag_checkpoint("collect:end", added=added, tried=tried)
     print(f"\nДобавлено новых тайтлов: {added} из {remaining}.")
     print("Сбор завершён. Публикацией управляет планировщик AutoPie согласно настройке AUTO_PUBLISH.")
     return added
