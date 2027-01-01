@@ -193,19 +193,37 @@ def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, origin
             addresses = cached[1]
         else:
             addresses = []
-            import requests
+            # Bootstrap DoH over pinned resolver IPs. This deliberately avoids
+            # requests.get()/system DNS: those may be the source of the outage.
+            import http.client
+            import json
+            import ssl
+            from urllib.parse import urlencode
             providers = (
-                ("https://cloudflare-dns.com/dns-query", "application/dns-json"),
-                ("https://dns.google/resolve", "application/json"),
+                ("1.1.1.1", "cloudflare-dns.com", "/dns-query", "application/dns-json"),
+                ("8.8.8.8", "dns.google", "/resolve", "application/json"),
             )
-            for endpoint, accept in providers:
+            for resolver_ip, resolver_host, path, accept in providers:
+                raw_socket = None
+                tls_socket = None
                 try:
-                    response = requests.get(
-                        endpoint, params={"name": host, "type": "A"},
-                        headers={"Accept": accept}, timeout=5
-                    )
-                    response.raise_for_status()
-                    payload = response.json()
+                    query = urlencode({"name": host, "type": "A"})
+                    raw_socket = socket.create_connection((resolver_ip, 443), timeout=5)
+                    context = ssl.create_default_context()
+                    tls_socket = context.wrap_socket(raw_socket, server_hostname=resolver_host)
+                    raw_socket = None
+                    request = (
+                        "GET " + path + "?" + query + " HTTP/1.1\\r\\n"
+                        "Host: " + resolver_host + "\\r\\n"
+                        "Accept: " + accept + "\\r\\n"
+                        "Connection: close\\r\\n\\r\\n"
+                    ).encode("ascii")
+                    tls_socket.sendall(request)
+                    response = http.client.HTTPResponse(tls_socket)
+                    response.begin()
+                    if response.status != 200:
+                        raise RuntimeError("DoH HTTP status " + str(response.status))
+                    payload = json.loads(response.read().decode("utf-8"))
                     addresses = [
                         item.get("data") for item in payload.get("Answer", [])
                         if item.get("type") == 1 and item.get("data")
@@ -219,6 +237,14 @@ def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, origin
                         break
                 except Exception:
                     continue
+                finally:
+                    try:
+                        if tls_socket is not None:
+                            tls_socket.close()
+                        elif raw_socket is not None:
+                            raw_socket.close()
+                    except Exception:
+                        pass
             if not addresses:
                 raise socket.gaierror("HTTPS DNS lookup failed for " + host)
     results = []
