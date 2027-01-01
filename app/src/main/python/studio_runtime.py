@@ -1086,11 +1086,10 @@ def test_connections(gemini_key, anixart_login, anixart_password, langsearch_key
     import requests
     results = {"anixart": "ok"}
     try:
-        from google.genai import types
         answer = bot.gemini.models.generate_content(
             model="gemini-3.5-flash-lite",
             contents="Ответь одним словом: OK",
-            config=types.GenerateContentConfig(max_output_tokens=8),
+            config={"maxOutputTokens": 8},
         )
         results["gemini"] = "ok" if str(getattr(answer, "text", "")).strip() else "empty_response"
     except Exception as exc:
