@@ -52,12 +52,12 @@ jobs:
               bot,
               "    search_names = aliases.get(title_key, [title])",
               """    extra_names = [
-              str(name).strip() for name in (alternate_titles or [])
-              if name and str(name).strip()
-          ]
-          search_names = list(dict.fromkeys(
-              aliases.get(title_key, [title]) + extra_names
-          ))""",
+                  str(name).strip() for name in (alternate_titles or [])
+                  if name and str(name).strip()
+              ]
+              search_names = list(dict.fromkeys(
+                  aliases.get(title_key, [title]) + extra_names
+              ))""",
               "alternate title collection"
           )
           bot = replace_once(
