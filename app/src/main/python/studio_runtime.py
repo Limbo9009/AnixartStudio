@@ -203,6 +203,7 @@ def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, origin
                 ("1.1.1.1", "cloudflare-dns.com", "/dns-query", "application/dns-json"),
                 ("8.8.8.8", "dns.google", "/resolve", "application/json"),
             )
+            provider_errors = []
             for resolver_ip, resolver_host, path, accept in providers:
                 raw_socket = None
                 tls_socket = None
@@ -213,10 +214,10 @@ def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, origin
                     tls_socket = context.wrap_socket(raw_socket, server_hostname=resolver_host)
                     raw_socket = None
                     request = (
-                        "GET " + path + "?" + query + " HTTP/1.1\\r\\n"
-                        "Host: " + resolver_host + "\\r\\n"
-                        "Accept: " + accept + "\\r\\n"
-                        "Connection: close\\r\\n\\r\\n"
+                        "GET " + path + "?" + query + " HTTP/1.1\r\n"
+                        "Host: " + resolver_host + "\r\n"
+                        "Accept: " + accept + "\r\n"
+                        "Connection: close\r\n\r\n"
                     ).encode("ascii")
                     tls_socket.sendall(request)
                     response = http.client.HTTPResponse(tls_socket)
@@ -235,7 +236,11 @@ def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, origin
                         )
                         _DOH_DNS_CACHE[host] = (now + max(15, min(ttl, 300)), addresses)
                         break
-                except Exception:
+                except Exception as provider_exc:
+                    provider_errors.append(
+                        resolver_host + " (" + resolver_ip + "): "
+                        + type(provider_exc).__name__ + ": " + str(provider_exc)[:240]
+                    )
                     continue
                 finally:
                     try:
@@ -246,7 +251,10 @@ def _resolve_anixart_with_doh(host, port, family, socktype, proto, flags, origin
                     except Exception:
                         pass
             if not addresses:
-                raise socket.gaierror("HTTPS DNS lookup failed for " + host)
+                details = "; ".join(provider_errors) or "оба DoH-провайдера не вернули A-записи"
+                raise socket.gaierror(
+                    "HTTPS DNS lookup failed for " + host + "; " + details
+                )
     results = []
     for address in addresses:
         try:
@@ -270,13 +278,21 @@ def _install_anixart_doh_resolver():
     def resilient_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
         try:
             return original_getaddrinfo(host, port, family, type, proto, flags)
-        except socket.gaierror:
+        except socket.gaierror as system_dns_error:
             normalized = str(host).strip("[]").lower()
             if normalized not in ("api.anixart.tv", "api.anixsekai.com"):
                 raise
-            return _resolve_anixart_with_doh(
-                normalized, port, family, type, proto, flags, original_getaddrinfo
-            )
+            try:
+                return _resolve_anixart_with_doh(
+                    normalized, port, family, type, proto, flags, original_getaddrinfo
+                )
+            except Exception as doh_error:
+                raise socket.gaierror(
+                    "Anixart DNS failed for " + normalized
+                    + "; Android DNS: " + str(system_dns_error)[:220]
+                    + "; HTTPS DNS: " + type(doh_error).__name__ + ": "
+                    + str(doh_error)[:420]
+                ) from doh_error
 
     socket.getaddrinfo = resilient_getaddrinfo
     socket._studio_anixart_doh_installed = True
@@ -306,7 +322,11 @@ def _request_with_anixart_dns_failover(request_callable, method, url, *args, **k
         except Exception as fallback_exc:
             if _is_dns_resolution_error(fallback_exc):
                 raise RuntimeError(
-                    "DNS недоступен для обоих API Anixart (api.anixart.tv и api.anixsekai.com)"
+                    "DNS недоступен для обоих API Anixart. "
+                    + "Первый адрес " + host + ": "
+                    + type(exc).__name__ + ": " + str(exc)[:260]
+                    + "; резервный адрес " + fallback_host + ": "
+                    + type(fallback_exc).__name__ + ": " + str(fallback_exc)[:420]
                 ) from fallback_exc
             raise
 
