@@ -721,9 +721,7 @@ def get_schedule_plan_json():
     for offset in state.get("slots", []):
         offset = int(offset)
         minute = (start_minute + offset) % 1440
-        slot_dt = now.replace(hour=minute // 60, minute=minute % 60, second=0, microsecond=0)
-        if offset not in results and slot_dt > now + timedelta(hours=12):
-            slot_dt -= timedelta(days=1)
+        slot_dt = _slot_datetime(config, now, offset)
         record = results.get(str(offset), {})
         status = record.get("status") if isinstance(record, dict) else None
         if status not in ("completed", "running", "error", "missed"):
