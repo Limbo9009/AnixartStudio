@@ -820,6 +820,18 @@ TEST_HISTORY_FILE = os.path.join(APP_DIR, "test_history.json")
 TEST_LAST_ATTEMPT_FILE = os.path.join(APP_DIR, "test_last_attempt.json")
 
 
+def get_test_attempt_json():
+    """Return persisted progress for the Android test-generation screen."""
+    try:
+        with open(TEST_LAST_ATTEMPT_FILE, "r", encoding="utf-8") as handle:
+            value = json.load(handle)
+        return json.dumps(value if isinstance(value, dict) else {}, ensure_ascii=False)
+    except FileNotFoundError:
+        return json.dumps({"status": "idle", "stage": "Ожидание запуска"}, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"status": "error", "stage": "Не удалось прочитать состояние", "error": str(exc)[:300]}, ensure_ascii=False)
+
+
 def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearch_key):
     """Generate an isolated test draft and return actionable diagnostics."""
     import bot
