@@ -15,6 +15,7 @@ HISTORY_FILE = os.path.join(os.path.expanduser("~"), "processed_releases.json")
 DEFAULT_CONFIG = {
     "auto_collect_enabled": False,
     "auto_publish_enabled": False,
+    "auto_publish_since": None,
     "daily_target": 1,
     "daily_limit": 96,
     "minimum_interval_minutes": 5,
@@ -63,7 +64,12 @@ def update_config(changes):
     if unknown:
         raise ValueError("Unknown settings: " + ", ".join(sorted(unknown)))
     config = get_config()
+    was_auto_publish_enabled = bool(config.get("auto_publish_enabled"))
     config.update(changes)
+    if config.get("auto_publish_enabled") and not was_auto_publish_enabled:
+        config["auto_publish_since"] = datetime.now().astimezone().isoformat()
+    if not config.get("auto_publish_enabled"):
+        config["auto_publish_since"] = None
     if changes.get("auto_collect_enabled") is False:
         config["auto_publish_enabled"] = False
     target = int(config["daily_target"])
@@ -916,9 +922,15 @@ def _scheduled_slot(config, now):
 
 def _publish_one_pending_draft(anixart, collector, drafts):
     """Publish a prepared draft independently of whether collection found a release."""
+    publish_since = get_config().get("auto_publish_since")
     for item in drafts:
         if (not isinstance(item, dict) or item.get("status") != "личный каталог"
                 or item.get("published_at") or not item.get("created_at")):
+            continue
+        try:
+            if not publish_since or datetime.fromisoformat(item["created_at"]) < datetime.fromisoformat(publish_since):
+                continue
+        except (TypeError, ValueError):
             continue
         release_id = int(item.get("id") or 0)
         message = str(item.get("comment") or "").strip()
