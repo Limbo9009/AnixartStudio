@@ -65,11 +65,11 @@ def main():
         runtime.update_config({
             "auto_collect_enabled": True,
             "auto_publish_enabled": env("AUTO_PUBLISH", "false").lower() == "true",
-            "daily_target": max(1, min(int(env("DAILY_TARGET", "10")), 30)),
-            "daily_limit": 30,
+            "daily_target": max(1, min(int(env("DAILY_TARGET", "1")), 96)),
+            "daily_limit": max(1, min(int(env("DAILY_LIMIT", "96")), 96)),
             "minimum_interval_minutes": max(15, min(int(env("INTERVAL_MINUTES", "15")), 1440)),
-            "schedule_start": env("SCHEDULE_START", "07:00"),
-            "schedule_end": env("SCHEDULE_END", "23:00"),
+            "schedule_start": env("SCHEDULE_START", "00:00"),
+            "schedule_end": env("SCHEDULE_END", "23:59"),
         })
         result = json.loads(runtime.scheduled_cycle(
             c["gemini"], c["login"], c["password"], c["langsearch"]
