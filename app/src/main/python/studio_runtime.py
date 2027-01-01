@@ -785,13 +785,16 @@ def _schedule_execution_lock():
 
 
 def _slot_datetime(config, now, offset):
+    from datetime import timedelta
     start_dt = datetime.strptime(config["schedule_start"], "%H:%M")
-    minute = (start_dt.hour * 60 + start_dt.minute + int(offset)) % 1440
-    candidate = now.replace(hour=minute // 60, minute=minute % 60,
-                             second=0, microsecond=0)
-    if candidate > now + __import__("datetime").timedelta(hours=12):
-        candidate -= __import__("datetime").timedelta(days=1)
-    return candidate
+    anchor = now.replace(hour=start_dt.hour, minute=start_dt.minute,
+                         second=0, microsecond=0)
+    # For overnight windows, after midnight the active window began yesterday.
+    end_dt = datetime.strptime(config["schedule_end"], "%H:%M")
+    if start_dt.hour * 60 + start_dt.minute > end_dt.hour * 60 + end_dt.minute:
+        if now.hour * 60 + now.minute <= end_dt.hour * 60 + end_dt.minute:
+            anchor -= timedelta(days=1)
+    return anchor + timedelta(minutes=int(offset))
 
 
 def _scheduled_slot(config, now):
@@ -802,8 +805,18 @@ def _scheduled_slot(config, now):
         key = str(int(offset))
         record = results.get(key, {})
         status = record.get("status") if isinstance(record, dict) else None
-        if status in ("completed", "running", "error", "missed"):
+        if status in ("completed", "running", "missed"):
             continue
+        if status == "error":
+            attempts = int(record.get("attempts", 1)) if isinstance(record, dict) else 1
+            if attempts >= 3:
+                continue
+            retry_at = record.get("retry_at") if isinstance(record, dict) else None
+            try:
+                if retry_at and now < datetime.fromisoformat(retry_at):
+                    continue
+            except (TypeError, ValueError):
+                pass
         scheduled_at = _slot_datetime(config, now, offset)
         if now < scheduled_at:
             continue
@@ -857,9 +870,11 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
             slot = None
             state = _get_schedule_state(config, now)
         if slot is not None:
+            previous = state.setdefault("slot_results", {}).get(str(slot), {})
+            attempts = int(previous.get("attempts", 0)) + 1 if isinstance(previous, dict) else 1
             state.setdefault("slot_results", {})[str(slot)] = {
                 "status": "running", "started_at": now.isoformat(),
-                "executor": "scheduled",
+                "executor": "scheduled", "attempts": attempts,
             }
             state["last_attempt"] = now.isoformat()
             _write(SCHEDULE_STATE_FILE, state)
@@ -900,8 +915,11 @@ def scheduled_cycle(gemini_key, anixart_login, anixart_password, langsearch_key)
                           "finished_at": finished.isoformat(), "added": added,
                           "published": published}
             else:
+                attempts = int(state.get("slot_results", {}).get(str(slot), {}).get("attempts", 1))
+                retry_at = (finished + __import__("datetime").timedelta(minutes=3 * attempts)).isoformat()
                 record = {"status": "error", "started_at": now.isoformat(),
-                          "finished_at": finished.isoformat(),
+                          "finished_at": finished.isoformat(), "attempts": attempts,
+                          "retry_at": retry_at,
                           "reason": collect_error or publish_error or "Операция не выполнена"}
             state.setdefault("slot_results", {})[str(slot)] = record
             state.setdefault("attempted", [])
