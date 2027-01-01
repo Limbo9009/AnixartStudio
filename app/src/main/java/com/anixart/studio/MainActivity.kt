@@ -398,7 +398,7 @@ class MainActivity : AppCompatActivity() {
                                     .setNegativeButton("Отмена", null)
                                     .setPositiveButton("Опубликовать") { _, _ ->
                                         val credentials = CredentialStore.load(this@MainActivity)
-                                        PythonEngine.publishDraft(this@MainActivity, credentials, index) { result ->
+                                        PythonEngine.publishDraft(this@MainActivity, credentials, item.optInt("normal_index", index)) { result ->
                                             showDiagnostics(result)
                                             renderPage(1)
                                         }
