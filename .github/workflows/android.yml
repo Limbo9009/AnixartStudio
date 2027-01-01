@@ -112,6 +112,8 @@ jobs:
           cp /tmp/anixart-source/collector.py app/src/main/python/collector.py
           cp /tmp/anixart-source/auto_collect.py app/src/main/python/auto_collect.py
           cp /tmp/anixart-source/anixart.py/src/anixart.py app/src/main/python/anixart.py
+          echo '--- patched bot.py lines 75-105 ---'
+          nl -ba app/src/main/python/bot.py | sed -n '75,105p'
           python -m py_compile app/src/main/python/*.py
           echo "Embedded Python source files prepared:"
           ls -l app/src/main/python
