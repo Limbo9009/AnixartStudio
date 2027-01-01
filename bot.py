@@ -2,6 +2,7 @@ import sys
 sys.path.append("/data/data/com.termux/files/home/anixart.py/src")
 import time
 import random
+import json
 from anixart import Anixart
 from google import genai
 
@@ -604,9 +605,25 @@ def generate_comment(title, description):
             )
             time.sleep(delay)
 
-    comment = (response.text or "").strip()
-    if not comment:
+    raw_result = (response.text or "").strip()
+    if not raw_result:
         raise RuntimeError("Gemini вернул пустой комментарий")
+
+    # The model returns a structured research record; publish only its final_comment.
+    try:
+        json_text = raw_result
+        if json_text.startswith("```"):
+            json_text = re.sub(r"^\`\`\`(?:json)?\\s*|\\s*\`\`\`$", "", json_text, flags=re.IGNORECASE)
+        research_result = json.loads(json_text)
+    except (ValueError, TypeError) as error:
+        raise RuntimeError("Gemini вернул некорректный структурированный ответ") from error
+
+    if not isinstance(research_result, dict):
+        raise RuntimeError("Gemini вернул ответ неожиданного формата")
+    comment = str(research_result.get("final_comment") or "").strip()
+    if not comment:
+        raise RuntimeError("Gemini не сформировал готовый комментарий")
+    LAST_RESEARCH = research_result
 
     # FINAL_COMMENT_SAFETY_V1
     # Не пропускаем ссылки и очевидную ненормативную лексику.
