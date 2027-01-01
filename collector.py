@@ -155,8 +155,17 @@ def collect_releases(anixart, max_new=None):
 
             try:
                 _diag_checkpoint("comment_generation:start", release_id=rid)
+                alternate_titles = [
+                    release.get("title_original"),
+                    release.get("title_en"),
+                    release.get("title_english"),
+                    release.get("title_alt"),
+                ]
                 draft["comment"] = clean_comment(
-                    generate_comment(title, draft["description"])
+                    generate_comment(
+                        title, draft["description"],
+                        alternate_titles=alternate_titles
+                    )
                 )
                 _diag_checkpoint("comment_generation:end", release_id=rid)
 
