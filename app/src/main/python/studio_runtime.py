@@ -331,6 +331,46 @@ def _request_with_anixart_dns_failover(request_callable, method, url, *args, **k
             raise
 
 
+
+API_DIAGNOSTICS_FILE = os.path.join(APP_DIR, "api_diagnostics.jsonl")
+_API_DIAGNOSTICS_LOCK = None
+
+def _api_diagnostic(event, **fields):
+    """Append redacted, durable API diagnostics; never store query strings or credentials."""
+    import threading
+    global _API_DIAGNOSTICS_LOCK
+    if _API_DIAGNOSTICS_LOCK is None:
+        _API_DIAGNOSTICS_LOCK = threading.RLock()
+    record = {"time": datetime.now().astimezone().isoformat(), "event": str(event)}
+    record.update(fields)
+    os.makedirs(APP_DIR, exist_ok=True)
+    with _API_DIAGNOSTICS_LOCK:
+        with open(API_DIAGNOSTICS_FILE, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False) + "\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
+def get_api_diagnostics_json():
+    try:
+        with open(API_DIAGNOSTICS_FILE, "r", encoding="utf-8") as stream:
+            lines = stream.readlines()[-250:]
+        records = []
+        for line in lines:
+            try:
+                records.append(json.loads(line))
+            except ValueError:
+                continue
+        return json.dumps({"file": API_DIAGNOSTICS_FILE, "events": records}, ensure_ascii=False)
+    except OSError:
+        return json.dumps({"file": API_DIAGNOSTICS_FILE, "events": []}, ensure_ascii=False)
+
+def clear_api_diagnostics():
+    os.makedirs(APP_DIR, exist_ok=True)
+    with open(API_DIAGNOSTICS_FILE, "w", encoding="utf-8") as stream:
+        stream.write("")
+    return get_api_diagnostics_json()
+
+
 def _install_anixart_dns_failover():
     """Install failover at requests.Session.request so every library endpoint uses it."""
     import requests
@@ -350,12 +390,29 @@ def _install_anixart_dns_failover():
             request_host = ""
         if request_host in ("api.anixart.tv", "api.anixsekai.com"):
             kwargs.setdefault("timeout", (8, 20))
-        return _request_with_anixart_dns_failover(
-            lambda req_method, req_url, *a, **kw: original_request(
-                session, req_method, req_url, *a, **kw
-            ),
-            method, url, *args, **kwargs
-        )
+            from urllib.parse import urlsplit
+            safe_path = urlsplit(str(url)).path[:180]
+            started = time.monotonic()
+            _api_diagnostic("request_start", method=str(method).upper(), host=request_host,
+                            path=safe_path, timeout=str(kwargs.get("timeout")))
+            try:
+                response = _request_with_anixart_dns_failover(
+                    lambda req_method, req_url, *a, **kw: original_request(
+                        session, req_method, req_url, *a, **kw
+                    ),
+                    method, url, *args, **kwargs
+                )
+                _api_diagnostic("request_end", method=str(method).upper(), host=request_host,
+                                path=safe_path, status=getattr(response, "status_code", None),
+                                elapsed_seconds=round(time.monotonic() - started, 2))
+                return response
+            except Exception as exc:
+                _api_diagnostic("request_error", method=str(method).upper(), host=request_host,
+                                path=safe_path, error_type=type(exc).__name__,
+                                error=str(exc).split("?")[0][:240],
+                                elapsed_seconds=round(time.monotonic() - started, 2))
+                raise
+        return original_request(session, method, url, *args, **kwargs)
 
     session_class.request = resilient_request
     session_class._studio_dns_failover_installed = True
@@ -857,9 +914,12 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
     attempt = {"started_at": datetime.now().astimezone().isoformat(),
                "status": "running", "stage": stage}
     _write(TEST_LAST_ATTEMPT_FILE, attempt)
+    _api_diagnostic("test_start")
     try:
         configure_bot(gemini_key, anixart_login, anixart_password, langsearch_key)
+        _api_diagnostic("stage", name="подключение к сервисам")
         stage = "синхронизация истории комментариев профиля"
+        _api_diagnostic("stage", name=stage)
         attempt["stage"] = stage
         _write(TEST_LAST_ATTEMPT_FILE, attempt)
         collector.DRAFTS_FILE = TEST_DRAFTS_FILE
@@ -869,6 +929,7 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
             before = collector.load_json(TEST_DRAFTS_FILE)
             before_ids = {str(item.get("id")) for item in before if isinstance(item, dict)}
             stage = "поиск релизов и подготовка комментария"
+            _api_diagnostic("stage", name=stage)
             attempt["stage"] = stage
             _write(TEST_LAST_ATTEMPT_FILE, attempt)
             added = collector.collect_releases(bot.anixart, max_new=1)
@@ -904,6 +965,8 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
         result = {"status": "ok", "test_id": test_id, "title": created.get("title", "Без названия"),
                   "comment": created.get("comment", ""), "release_id": created.get("id"),
                   "added": int(added or 0), "elapsed_seconds": round(time.monotonic() - started, 1)}
+        _api_diagnostic("test_complete", status="ok",
+                        elapsed_seconds=round(time.monotonic() - started, 1))
         attempt.update({"status": "ok", "stage": "готово",
                         "finished_at": datetime.now().astimezone().isoformat(),
                         "elapsed_seconds": result["elapsed_seconds"], "release_id": created.get("id")})
@@ -911,6 +974,9 @@ def generate_test_comment(gemini_key, anixart_login, anixart_password, langsearc
         return json.dumps(result, ensure_ascii=False)
     except Exception as exc:
         diagnostic = log.getvalue()[-5000:]
+        _api_diagnostic("test_complete", status="error", stage=stage,
+                        error_type=type(exc).__name__, error=str(exc)[:240],
+                        elapsed_seconds=round(time.monotonic() - started, 1))
         attempt.update({"status": "error", "stage": stage,
                         "finished_at": datetime.now().astimezone().isoformat(),
                         "error": type(exc).__name__ + ": " + str(exc)[:500],
