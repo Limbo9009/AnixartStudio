@@ -742,6 +742,7 @@ class MainActivity : AppCompatActivity() {
                             "error" -> "  • ошибка"
                             "missed" -> "  • упущено"
                             "due" -> "  • время запуска"
+                            "queued" -> "  • в очереди"
                             else -> "  • ожидается"
                         }
                         val detail = item.optString("reason")
