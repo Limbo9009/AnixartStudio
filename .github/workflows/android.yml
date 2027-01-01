@@ -280,6 +280,22 @@ jobs:
               studio_runtime._write(studio_runtime.TEST_HISTORY_FILE, old_test_history)
           from types import SimpleNamespace
           from unittest.mock import patch
+          class FakeSession:
+              def __init__(self):
+                  self.headers = {}
+          class FakeAnixartClient:
+              def __init__(self):
+                  self.api = "https://api.anixart.tv"
+                  self.session = FakeSession()
+          original_api_class = bot.Anixart
+          try:
+              bot.Anixart = FakeAnixartClient
+              studio_runtime._set_anixart_api_base(bot, "https://api.anixsekai.com")
+              api_probe = bot.Anixart()
+              assert api_probe.api == "https://api.anixsekai.com"
+              assert api_probe.session.headers["Host"] == "api.anixsekai.com"
+          finally:
+              bot.Anixart = original_api_class
           class FakeGemini:
               class Models:
                   def generate_content(self, **kwargs):
